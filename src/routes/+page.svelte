@@ -6,10 +6,12 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { env } from '$env/dynamic/public';
-	import { ThemePicker } from '$components';
+	import { ThemePicker, VersionBanner } from '$components';
 	import { Logo } from '$components/icons';
 	import { DiscordLogo } from '$images';
-	import { state as states } from '$lib/states.svelte';
+	import { recordServerVersion, state as states } from '$lib/states.svelte';
+	import { fetchVersion } from '$lib/util';
+	import { parseSemver } from '$lib/version';
 	import { Spinner } from 'flowbite-svelte';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
@@ -21,7 +23,21 @@
 	let connected = $state(false);
 	states.manualLoading = false;
 
+	let serverVersionLabel = $derived.by(() => {
+		if (!states.serverVersion) return null;
+		const parsed = parseSemver(states.serverVersion);
+		return parsed ? `v${parsed.core}` : states.serverVersion;
+	});
+
+	async function probeServerVersion() {
+		const versionRes = await fetchVersion(states.socket);
+		if (versionRes?.status === 'success') {
+			recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
+		}
+	}
+
 	async function connectHandler() {
+		void probeServerVersion();
 		if (data.token) {
 			if (guildId) {
 				return goto(`/guild/${guildId}`);
@@ -88,7 +104,8 @@
 		<ThemePicker />
 	</header>
 
-	<section class="relative z-10 flex flex-1 items-center justify-center px-4 pb-12">
+	<section class="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-12">
+		<VersionBanner class="w-full max-w-md mb-4" />
 		<div
 			class="w-full max-w-md rounded-3xl border border-subtle bg-base p-8 sm:p-10 shadow-2xl"
 		>
@@ -135,7 +152,12 @@
 					<span
 						class="h-2 w-2 rounded-full {connected ? 'bg-live' : 'bg-amber-400 animate-pulse'}"
 					></span>
-					<span>{connected ? 'Connected to Quaver' : 'Establishing live connection'}</span>
+					<span>
+						{connected ? 'Connected to Quaver' : 'Establishing live connection'}
+						{#if connected && serverVersionLabel}
+							<span class="text-ink-secondary"> · {serverVersionLabel}</span>
+						{/if}
+					</span>
 				</div>
 			</div>
 		</div>

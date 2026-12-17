@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
 import {
+	fetchVersion,
 	formatSessionAction,
 	formatTrackDuration,
 	getInstanceLabel,
@@ -117,6 +118,25 @@ describe('multi-instance and dashboard web utilities', () => {
 			30
 		);
 		expect(timeoutRes.status).toBe('error-timeout');
+	});
+
+	it('queries Quaver version via socket and falls back cleanly on older servers', async () => {
+		const emitVersion = vi.fn((_event: string, _args: unknown[], cb: (res: unknown) => void) => {
+			cb({
+				status: 'success',
+				version: '8.0.0-next.150',
+				official: true,
+				capabilities: ['search', 'skipto', 'move', 'clear', 'disconnect']
+			});
+		});
+		const versionRes = await fetchVersion({ emit: emitVersion } as unknown as Socket);
+		expect(emitVersion).toHaveBeenCalledWith('version', [], expect.any(Function));
+		expect(versionRes?.version).toBe('8.0.0-next.150');
+		expect(versionRes?.capabilities).toHaveLength(5);
+
+		const emitLegacy = vi.fn();
+		const legacyRes = await fetchVersion({ emit: emitLegacy } as unknown as Socket, 30);
+		expect(legacyRes).toBeNull();
 	});
 
 	it('validates supported color themes and appearance modes with Quaver brand default first', () => {

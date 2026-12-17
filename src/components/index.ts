@@ -5,3 +5,4 @@ export { default as ServerSidebar } from './ServerSidebar.svelte';
 export { default as ThemePicker } from './ThemePicker.svelte';
 export { default as TrackCard } from './TrackCard.svelte';
 export { default as TrackSearchBar } from './TrackSearchBar.svelte';
+export { default as VersionBanner } from './VersionBanner.svelte';

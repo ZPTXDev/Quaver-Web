@@ -3,7 +3,9 @@
 	import { page } from '$app/state';
 	import { ThemePicker } from '$components';
 	import { Logo, LogoExpanded } from '$components/icons';
+	import { state as states } from '$lib/states.svelte';
 	import { getInitials, getUserAvatarURL, preload, signout, type WebUser } from '$lib/util';
+	import { checkQuaverCompatibility } from '$lib/version';
 	import { onMount, type Snippet } from 'svelte';
 	import { scale } from 'svelte/transition';
 
@@ -22,6 +24,11 @@
 
 	let isDashboard = $derived(page.url.pathname === '/dashboard');
 	let displayName = $derived(user.global_name || user.username || 'User');
+	let serverCompatibility = $derived(
+		states.serverVersion
+			? checkQuaverCompatibility(states.serverVersion, states.serverCapabilities)
+			: null
+	);
 
 	function handleWindowClick(event: MouseEvent) {
 		if (!menuOpen || !menuWrapper) return;
@@ -168,6 +175,49 @@
 							</svg>
 							<span>All Servers</span>
 						</a>
+					{/if}
+
+					{#if serverCompatibility}
+						<div
+							title={states.serverVersion ?? undefined}
+							class="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-ink-secondary"
+						>
+							<div class="flex items-center gap-2 min-w-0">
+								<span
+									class="h-2 w-2 rounded-full shrink-0 {serverCompatibility.status === 'compatible'
+										? 'bg-live'
+										: serverCompatibility.status === 'outdated-critical'
+											? 'bg-rose-500'
+											: 'bg-amber-400'}"
+								></span>
+								<span class="truncate font-medium">
+									Quaver {serverCompatibility.parsed
+										? `v${serverCompatibility.parsed.core}`
+										: states.serverVersion}
+								</span>
+							</div>
+							<span
+								class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold {serverCompatibility.status ===
+								'compatible'
+									? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+									: serverCompatibility.status === 'outdated-critical'
+										? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+										: 'bg-amber-500/15 text-amber-700 dark:text-amber-300'}"
+							>
+								{#if serverCompatibility.status === 'compatible'}
+									Compatible
+								{:else if serverCompatibility.status === 'outdated-critical'}
+									Unsupported
+								{:else if serverCompatibility.status === 'outdated-partial'}
+									Update
+								{:else if serverCompatibility.status === 'newer-major'}
+									Newer
+								{:else}
+									Unknown
+								{/if}
+							</span>
+						</div>
+						<div class="my-1 h-px bg-subtle"></div>
 					{/if}
 
 					<button

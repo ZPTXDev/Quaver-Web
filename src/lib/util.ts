@@ -40,6 +40,13 @@ export type WebSearchResponse = {
 	tracks?: WebSearchTrack[];
 };
 
+export type WebVersionResponse = {
+	status: string;
+	version?: string;
+	official?: boolean;
+	capabilities?: string[];
+};
+
 export type SessionLogEntry = {
 	timestamp: number;
 	action: string;
@@ -206,19 +213,50 @@ export const request = async (
 ) => {
 	const args: unknown[] = instanceId ? [guildId, type, instanceId] : [guildId, type];
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	return new Promise<{ status: string; response?: any; capabilities?: string[] }>(
+	return new Promise<{ status: string; response?: any; version?: string; capabilities?: string[] }>(
 		(resolve, reject) => {
 			socket.emit(
 				'request',
 				args,
 				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				(response: { status: string; response?: any; capabilities?: string[] }) => {
+				(response: {
+					status: string;
+					// eslint-disable-next-line @typescript-eslint/no-explicit-any
+					response?: any;
+					version?: string;
+					capabilities?: string[];
+				}) => {
 					if (response.status !== 'success') reject();
 					else resolve(response);
 				}
 			);
 		}
 	);
+};
+
+export const fetchVersion = async (
+	socket: Socket,
+	timeoutMs = 1500
+): Promise<WebVersionResponse | null> => {
+	return new Promise<WebVersionResponse | null>((resolve) => {
+		let settled = false;
+		const timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			resolve(null);
+		}, timeoutMs);
+
+		socket.emit('version', [], (response?: WebVersionResponse) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			if (!response || response.status !== 'success') {
+				resolve(null);
+				return;
+			}
+			resolve(response);
+		});
+	});
 };
 
 export const searchTracksSocket = async (

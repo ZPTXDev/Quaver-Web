@@ -4,12 +4,13 @@
 
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { GuildCard, GuildSelector, Navbar } from '$components';
+	import { GuildCard, GuildSelector, Navbar, VersionBanner } from '$components';
 	import { dashboardHeadline, initialWebUserState, nowPlayingHeadline } from '$lib/constants';
-	import { state as states } from '$lib/states.svelte';
+	import { recordServerVersion, state as states } from '$lib/states.svelte';
 	import {
 		fetchGuilds,
 		fetchUser,
+		fetchVersion,
 		hasManageServerPermissions,
 		signout,
 		sortGuilds,
@@ -74,10 +75,22 @@
 		(async () => {
 			if (!states.socket.connected) return goto('/');
 			try {
-				({ user } = await fetchUser(states.socket, data.token as string));
+				const [userRes, versionRes] = await Promise.all([
+					fetchUser(states.socket, data.token as string),
+					states.serverCapabilities.length > 0
+						? Promise.resolve(null)
+						: fetchVersion(states.socket, 800)
+				]);
+				user = userRes.user;
+				if (versionRes?.status === 'success') {
+					recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
+				} else {
+					recordServerVersion(userRes.version);
+				}
 				states.manualLoading = false;
-				const { guilds: webGuilds } = await fetchGuilds(states.socket, data.token as string);
-				guilds = (webGuilds ?? []).toSorted(sortGuilds);
+				const guildsRes = await fetchGuilds(states.socket, data.token as string);
+				recordServerVersion(guildsRes.version);
+				guilds = (guildsRes.guilds ?? []).toSorted(sortGuilds);
 				loading = false;
 			} catch {
 				await signout();
@@ -132,6 +145,7 @@
 
 <div class="min-h-dvh flex flex-col bg-canvas">
 	<Navbar {user} centerSnippet={search} />
+	<VersionBanner class="px-2 sm:px-3 pb-2 shrink-0" />
 
 	<main class="flex-1 px-2 sm:px-3 pb-3 flex flex-col">
 		<div class="relative flex-1 surface-panel overflow-hidden flex flex-col">

@@ -7,15 +7,17 @@
 		Navbar,
 		ServerSidebar,
 		TrackCard,
-		TrackSearchBar
+		TrackSearchBar,
+		VersionBanner
 	} from '$components';
 	import { AudioLines, Snooze } from '$components/icons';
 	import { featureMap, initialWebUserState, toastOptions } from '$lib/constants';
-	import { state as states } from '$lib/states.svelte';
+	import { recordServerVersion, state as states } from '$lib/states.svelte';
 	import {
 		errorToast,
 		fetchGuilds,
 		fetchUser,
+		fetchVersion,
 		formatSessionAction,
 		formatTrackDuration,
 		friendlyTimeString,
@@ -812,6 +814,7 @@
 			selectedInstanceId = joinRes.instanceId ?? targetInstanceId;
 			const p = await request(states.socket, guild.id, 'player', selectedInstanceId);
 			if (Array.isArray(p.capabilities)) capabilities = p.capabilities;
+			recordServerVersion(p.version, p.capabilities);
 			await applyPlayerState(p.response);
 		} catch {
 			errorToast('Failed to switch Quaver instance.');
@@ -856,9 +859,25 @@
 		}
 
 		try {
-			({ user } = await fetchUser(states.socket, data.token as string));
+			const [userRes, versionRes] = await Promise.all([
+				fetchUser(states.socket, data.token as string),
+				states.serverCapabilities.length > 0
+					? Promise.resolve(null)
+					: fetchVersion(states.socket, 800)
+			]);
+			user = userRes.user;
+			if (versionRes?.status === 'success') {
+				recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
+				if (Array.isArray(versionRes.capabilities) && capabilities.length === 0) {
+					capabilities = versionRes.capabilities;
+				}
+			} else {
+				recordServerVersion(userRes.version);
+			}
 			states.manualLoading = false;
-			({ guilds } = await fetchGuilds(states.socket, data.token as string));
+			const guildsRes = await fetchGuilds(states.socket, data.token as string);
+			recordServerVersion(guildsRes.version);
+			guilds = guildsRes.guilds;
 			if (!guilds?.some((g) => g.id === data.guildId)) {
 				return goto('/dashboard');
 			}
@@ -874,6 +893,7 @@
 			try {
 				const instRes = await request(states.socket, guild.id, 'instances');
 				if (Array.isArray(instRes.capabilities)) capabilities = instRes.capabilities;
+				recordServerVersion(instRes.version, instRes.capabilities);
 				if (instRes.response?.instances?.length) {
 					instances = instRes.response.instances as WebGuildInstance[];
 					const keepCurrent =
@@ -896,11 +916,13 @@
 			}
 			const p = await request(states.socket, guild.id, 'player', selectedInstanceId);
 			if (Array.isArray(p.capabilities)) capabilities = p.capabilities;
+			recordServerVersion(p.version, p.capabilities);
 			if (p.response !== null) player = { ...p.response, connected: true };
 			const s = await request(states.socket, guild.id, 'settings');
 			if (Array.isArray(s.capabilities) && capabilities.length === 0) {
 				capabilities = s.capabilities;
 			}
+			recordServerVersion(s.version, s.capabilities);
 			if (s.response) settings = s.response;
 			loading = false;
 		} catch {
@@ -1394,6 +1416,8 @@
 			onAddQuery={addTrackQuery}
 		/>
 	</div>
+
+	<VersionBanner class="px-2 pb-2 shrink-0" />
 
 	<!-- Middle 3-Pane Workspace -->
 	<div class="flex-1 min-h-0 flex gap-2 px-2 pb-2 overflow-hidden">
