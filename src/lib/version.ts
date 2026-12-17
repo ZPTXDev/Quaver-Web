@@ -207,3 +207,18 @@ export function checkQuaverCompatibility(
 		message: 'Connected Quaver server is compatible with Quaver-Web.'
 	};
 }
+
+/**
+ * Returns false when the connected Quaver server is fundamentally incompatible
+ * with this Quaver-Web build (below minimum supported version or newer major version)
+ * and logins should be blocked.
+ */
+export function isVersionCompatibleForLogin(
+	compatibility: VersionCompatibility | null
+): boolean {
+	if (!compatibility) return true;
+	return (
+		compatibility.status !== 'outdated-critical' &&
+		compatibility.status !== 'newer-major'
+	);
+}

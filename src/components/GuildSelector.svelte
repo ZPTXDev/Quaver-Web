@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { AudioLines } from '$components/icons';
+	import { Icon } from '$components';
 	import {
 		getGuildIconURL,
 		getInitials,
@@ -127,10 +127,7 @@
 		class="fixed top-[14vh] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-subtle bg-overlay shadow-2xl overflow-hidden flex flex-col max-h-[70vh]"
 	>
 		<div class="relative flex items-center border-b border-subtle px-4">
-			<svg class="w-5 h-5 text-ink-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-				<circle cx="11" cy="11" r="7" />
-				<path stroke-linecap="round" d="M20 20l-3.5-3.5" />
-			</svg>
+			<Icon name="search" size={18} class="text-ink-muted shrink-0" />
 			<input
 				id="selectorsearch"
 				bind:this={searchInput}
@@ -146,9 +143,7 @@
 					class="p-1 text-ink-muted hover:text-ink cursor-pointer"
 					aria-label="Clear search"
 				>
-					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-					</svg>
+					<Icon name="dismiss" size={16} />
 				</button>
 			{:else}
 				<kbd class="kbd-pill">ESC</kbd>
@@ -214,7 +209,7 @@
 							</div>
 							{#if !guild.idle && guild.track}
 								<div class="mt-0.5 flex items-center gap-1.5 text-xs text-ink-secondary">
-									<AudioLines size={11} class="text-brand shrink-0" />
+									<Icon name="waveform" size={12} class="text-brand shrink-0" />
 									<span class="truncate">{guild.track}</span>
 								</div>
 							{/if}

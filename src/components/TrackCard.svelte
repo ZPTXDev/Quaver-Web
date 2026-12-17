@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { env } from '$env/dynamic/public';
-	import { AudioLines } from '$components/icons';
+	import { Icon } from '$components';
 	import { state as states } from '$lib/states.svelte';
 	import {
 		errorToast,
@@ -116,7 +116,7 @@
 	<!-- Position / Play Now Trigger -->
 	<div class="flex items-center justify-center w-7">
 		{#if isPlayingRow}
-			<AudioLines size={16} class="text-brand" />
+			<Icon name="waveform" size={16} class="text-brand" />
 		{:else if canSkipTo}
 			<span class="text-xs font-medium text-ink-muted tabular-nums group-hover:hidden">
 				{position}
@@ -128,9 +128,7 @@
 				title="Play now"
 				class="hidden group-hover:flex h-7 w-7 items-center justify-center rounded-full text-ink hover:text-brand cursor-pointer transition-colors"
 			>
-				<svg class="w-4 h-4 translate-x-0.5" viewBox="0 0 24 24" fill="currentColor">
-					<path d="M8 5.14v14l11-7-11-7z" />
-				</svg>
+				<Icon name="play" variant="solid" size={15} />
 			</button>
 		{:else}
 			<span class="text-xs font-medium text-ink-muted tabular-nums">
@@ -153,11 +151,7 @@
 					/>
 				{/key}
 			{:else}
-				<svg class="w-5 h-5 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M9 18V5l12-2v13" />
-					<circle cx="6" cy="18" r="3" />
-					<circle cx="18" cy="16" r="3" />
-				</svg>
+				<Icon name="music-note-2" size={18} class="text-ink-muted" />
 			{/if}
 		</div>
 
@@ -215,11 +209,7 @@
 				? 'opacity-100 bg-elevated'
 				: 'sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'}"
 		>
-			<svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="currentColor">
-				<circle cx="5" cy="12" r="1.75" />
-				<circle cx="12" cy="12" r="1.75" />
-				<circle cx="19" cy="12" r="1.75" />
-			</svg>
+			<Icon name="more" size={17} />
 		</button>
 
 		{#if menuOpen}
@@ -262,9 +252,7 @@
 						onclick={playNow}
 						class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
 					>
-						<svg class="w-4 h-4 text-brand" viewBox="0 0 24 24" fill="currentColor">
-							<path d="M8 5.14v14l11-7-11-7z" />
-						</svg>
+						<Icon name="play" variant="solid" size={15} class="text-brand" />
 						<span>Play now</span>
 					</button>
 				{/if}
@@ -277,9 +265,7 @@
 							onclick={() => moveTrack(0)}
 							class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
 						>
-							<svg class="w-4 h-4 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7 7 7M12 3v18" />
-							</svg>
+							<Icon name="playlist-play" size={15} class="text-ink-secondary" />
 							<span>Play next</span>
 						</button>
 						<button
@@ -288,9 +274,7 @@
 							onclick={() => moveTrack(queueIndex - 1)}
 							class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
 						>
-							<svg class="w-4 h-4 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6" />
-							</svg>
+							<Icon name="arrow-up" size={15} class="text-ink-secondary" />
 							<span>Move up</span>
 						</button>
 					{/if}
@@ -301,9 +285,7 @@
 							onclick={() => moveTrack(queueIndex + 1)}
 							class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
 						>
-							<svg class="w-4 h-4 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />
-							</svg>
+							<Icon name="arrow-down" size={15} class="text-ink-secondary" />
 							<span>Move down</span>
 						</button>
 					{/if}
@@ -319,9 +301,7 @@
 						}}
 						class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
 					>
-						<svg class="w-4 h-4 text-ink-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path stroke-linecap="round" stroke-linejoin="round" d="M14 3h7v7M21 3l-9 9M10 5H6a3 3 0 00-3 3v10a3 3 0 003 3h10a3 3 0 003-3v-4" />
-						</svg>
+						<Icon name="open" size={15} class="text-ink-secondary" />
 						<span>Open track source</span>
 					</button>
 				{/if}
@@ -337,9 +317,7 @@
 							? 'text-rose-500 dark:text-rose-400 hover:bg-highlight cursor-pointer'
 							: 'text-ink-muted opacity-50 cursor-not-allowed'}"
 					>
-						<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path stroke-linecap="round" stroke-linejoin="round" d="M18 6L6 18M6 6l12 12" />
-						</svg>
+						<Icon name="delete" size={15} />
 						<span>
 							Remove{#if hasManageServerPermissions && track.requesterId !== userId}
 								<span class="opacity-70"> (force)</span>

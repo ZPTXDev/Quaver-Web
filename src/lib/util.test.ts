@@ -3,10 +3,12 @@ import type { Socket } from 'socket.io-client';
 import {
 	fetchVersion,
 	formatSessionAction,
+	formatSourceName,
 	formatTrackDuration,
 	getInstanceLabel,
 	getUpdateErrorMessage,
 	join,
+	parseActivityDetails,
 	request,
 	searchTracksSocket,
 	type WebGuildInstance
@@ -48,13 +50,40 @@ describe('multi-instance and dashboard web utilities', () => {
 		expect(getUpdateErrorMessage('error-unknown', 'fallback')).toBe('fallback');
 	});
 
-	it('formats track durations and session activity labels accurately', () => {
+	it('formats track durations, source names, and session activity labels accurately', () => {
 		expect(formatTrackDuration(185_000, false)).toBe('3:05');
 		expect(formatTrackDuration(0, true)).toBe('LIVE');
 		expect(formatTrackDuration(0, false)).toBe('0:00');
+		expect(formatSourceName('deezer')).toBe('Deezer');
+		expect(formatSourceName('quavermusic')).toBe('Quaver Music');
+		expect(formatSourceName('youtubemusic')).toBe('YouTube Music');
+		expect(formatSourceName('spotify')).toBe('Spotify');
+		expect(formatSourceName('applemusic')).toBe('Apple Music');
+		expect(formatSourceName('custom_source')).toBe('Custom Source');
 		expect(formatSessionAction('SKIPTO')).toBe('Jumped to track');
 		expect(formatSessionAction('QUEUE_MOVE')).toBe('Reordered queue');
-		expect(formatSessionAction('CUSTOM_EVENT')).toBe('custom event');
+		expect(formatSessionAction('QUEUE_FINISH')).toBe('Queue finished');
+		expect(formatSessionAction('CUSTOM_EVENT')).toBe('Custom event');
+	});
+
+	it('parses markdown links and inline code in activity details safely', () => {
+		const tokens = parseActivityDetails(
+			'Added [MAX, HUH YUNJIN - STUPID IN LOVE](https://musicbrainz.org/recording/c46938c9-6ccc-4d5d-b687-6280f56513f7) via `quavermusic`'
+		);
+		expect(tokens).toEqual([
+			{ type: 'text', value: 'Added ' },
+			{
+				type: 'link',
+				label: 'MAX, HUH YUNJIN - STUPID IN LOVE',
+				href: 'https://musicbrainz.org/recording/c46938c9-6ccc-4d5d-b687-6280f56513f7'
+			},
+			{ type: 'text', value: ' via ' },
+			{ type: 'code', value: 'quavermusic' }
+		]);
+
+		// Disallows non-http(s) links
+		const unsafe = parseActivityDetails('Bad [click](javascript:alert(1))');
+		expect(unsafe).toEqual([{ type: 'text', value: 'Bad [click](javascript:alert(1))' }]);
 	});
 
 	it('passes optional instanceId on join and request while preserving single-instance args', async () => {
@@ -139,8 +168,9 @@ describe('multi-instance and dashboard web utilities', () => {
 		expect(legacyRes).toBeNull();
 	});
 
-	it('validates supported color themes and appearance modes with Quaver brand default first', () => {
+	it('validates supported color themes and appearance modes with Default brand theme first', () => {
 		expect(THEMES[0].id).toBe('quaver');
+		expect(THEMES[0].name).toBe('Default');
 		expect(THEMES.length).toBeGreaterThanOrEqual(6);
 		expect(isThemeId('quaver')).toBe(true);
 		expect(isThemeId('emerald')).toBe(true);

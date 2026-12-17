@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { Icon } from '$components';
 	import { state as states } from '$lib/states.svelte';
 	import {
+		formatSourceName,
 		formatTrackDuration,
 		searchTracksSocket,
 		type WebSearchTrack
@@ -126,16 +128,11 @@
 <div bind:this={wrapperEl} class="relative w-full">
 	<form class="relative w-full group" onsubmit={handleSubmit}>
 		<div class="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3.5">
-			<svg
-				class="w-4 h-4 text-ink-muted group-focus-within:text-brand transition-colors"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-			>
-				<circle cx="11" cy="11" r="7" />
-				<path stroke-linecap="round" d="M20 20l-3.5-3.5" />
-			</svg>
+			<Icon
+				name="search"
+				size={16}
+				class="text-ink-muted group-focus-within:text-brand transition-colors"
+			/>
 		</div>
 
 		<input
@@ -165,9 +162,7 @@
 					aria-label="Clear search"
 					class="flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-highlight transition-colors cursor-pointer"
 				>
-					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-					</svg>
+					<Icon name="dismiss" size={15} />
 				</button>
 			{/if}
 
@@ -235,11 +230,7 @@
 										class="h-full w-full object-cover"
 									/>
 								{:else}
-									<svg class="w-4 h-4 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-										<path stroke-linecap="round" stroke-linejoin="round" d="M9 18V5l12-2v13" />
-										<circle cx="6" cy="18" r="3" />
-										<circle cx="18" cy="16" r="3" />
-									</svg>
+									<Icon name="music-note-2" size={16} class="text-ink-muted" />
 								{/if}
 							</div>
 
@@ -250,7 +241,7 @@
 								<div class="flex items-center gap-1.5 text-xs text-ink-secondary truncate">
 									<span class="truncate">{track.author}</span>
 									{#if track.sourceName}
-										<span class="text-ink-muted">· {track.sourceName}</span>
+										<span class="text-ink-muted">· {formatSourceName(track.sourceName)}</span>
 									{/if}
 								</div>
 							</div>
@@ -260,9 +251,7 @@
 							</span>
 
 							<span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-elevated group-hover:bg-brand group-hover:text-brand-ink text-ink-secondary transition-colors">
-								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-									<path stroke-linecap="round" d="M12 5v14M5 12h14" />
-								</svg>
+								<Icon name="add" size={14} />
 							</span>
 						</button>
 					{/each}

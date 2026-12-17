@@ -6,7 +6,6 @@ export type ColorMode = 'dark' | 'light' | 'system';
 export type ThemeDefinition = {
 	id: ThemeId;
 	name: string;
-	tagline: string;
 	accentDark: string;
 	accentLight: string;
 	surfaceDark: string;
@@ -20,8 +19,7 @@ export const LEGACY_MODE_KEY = 'color-theme';
 export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'quaver',
-		name: 'Quaver',
-		tagline: 'Signature orchid',
+		name: 'Default',
 		accentDark: '#a742f0',
 		accentLight: '#9213ec',
 		surfaceDark: '#121016',
@@ -30,7 +28,6 @@ export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'emerald',
 		name: 'Emerald',
-		tagline: 'Studio green',
 		accentDark: '#1ed760',
 		accentLight: '#169c46',
 		surfaceDark: '#121212',
@@ -39,7 +36,6 @@ export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'ocean',
 		name: 'Midnight Ocean',
-		tagline: 'Crisp electric cyan',
 		accentDark: '#38bdf8',
 		accentLight: '#0284c7',
 		surfaceDark: '#0e141b',
@@ -48,7 +44,6 @@ export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'sunset',
 		name: 'Sunset Amber',
-		tagline: 'Warm vinyl gold',
 		accentDark: '#fb923c',
 		accentLight: '#ea580c',
 		surfaceDark: '#16110e',
@@ -57,7 +52,6 @@ export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'rose',
 		name: 'Rose Quartz',
-		tagline: 'Velvet crimson',
 		accentDark: '#fb7185',
 		accentLight: '#e11d48',
 		surfaceDark: '#160f13',
@@ -66,7 +60,6 @@ export const THEMES: ThemeDefinition[] = [
 	{
 		id: 'monochrome',
 		name: 'Monochrome',
-		tagline: 'Minimalist studio',
 		accentDark: '#f4f4f5',
 		accentLight: '#18181b',
 		surfaceDark: '#111111',

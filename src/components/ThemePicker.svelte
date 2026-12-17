@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Icon } from '$components';
 	import {
 		setColorMode,
 		setTheme,
@@ -6,31 +7,30 @@
 		themeState,
 		type ColorMode
 	} from '$lib/theme.svelte';
+	import type { JiggiconName } from '$lib/jiggicons';
 	import { onMount } from 'svelte';
 	import { scale } from 'svelte/transition';
 
 	let {
-		align = 'right',
-		compact = false
+		embedded = false
 	}: {
-		align?: 'left' | 'right';
-		compact?: boolean;
+		embedded?: boolean;
 	} = $props();
 
 	let open = $state(false);
-	let wrapperEl: HTMLDivElement | null = $state(null);
+	let wrapper: HTMLDivElement | null = $state(null);
 
-	const modes: { id: ColorMode; label: string }[] = [
-		{ id: 'dark', label: 'Dark' },
-		{ id: 'light', label: 'Light' },
-		{ id: 'system', label: 'System' }
+	const modes: { id: ColorMode; label: string; icon: JiggiconName }[] = [
+		{ id: 'dark', label: 'Dark', icon: 'weather-moon' },
+		{ id: 'light', label: 'Light', icon: 'weather-sunny' },
+		{ id: 'system', label: 'System', icon: 'laptop' }
 	];
 
-	let activeThemeObj = $derived(THEMES.find((t) => t.id === themeState.theme) ?? THEMES[0]);
+	let activeTheme = $derived(THEMES.find((t) => t.id === themeState.theme) ?? THEMES[0]);
 
 	function handleWindowClick(event: MouseEvent) {
-		if (!open || !wrapperEl) return;
-		if (!wrapperEl.contains(event.target as Node)) {
+		if (!open || !wrapper) return;
+		if (!wrapper.contains(event.target as Node)) {
 			open = false;
 		}
 	}
@@ -42,6 +42,7 @@
 	}
 
 	onMount(() => {
+		if (embedded) return;
 		window.addEventListener('click', handleWindowClick);
 		window.addEventListener('keydown', handleKeydown);
 		return () => {
@@ -51,116 +52,103 @@
 	});
 </script>
 
-<div bind:this={wrapperEl} class="relative">
-	<button
-		id="theme-picker-button"
-		type="button"
-		aria-haspopup="true"
-		aria-expanded={open}
-		aria-label="Appearance and themes"
-		onclick={() => (open = !open)}
-		class="inline-flex items-center gap-2 rounded-full border border-subtle bg-elevated hover:bg-highlight text-ink transition-colors cursor-pointer {compact
-			? 'h-9 w-9 justify-center'
-			: 'h-9 px-3 text-xs font-medium'}"
-	>
-		<span
-			class="h-3.5 w-3.5 rounded-full shrink-0 ring-2 ring-white/15"
-			style="background-color: {themeState.resolvedDark
-				? activeThemeObj.accentDark
-				: activeThemeObj.accentLight};"
-		></span>
-		{#if !compact}
-			<span class="hidden sm:inline">{activeThemeObj.name}</span>
-		{/if}
-	</button>
-
-	{#if open}
-		<div
-			transition:scale={{ duration: 150, start: 0.96 }}
-			role="dialog"
-			aria-label="Theme settings"
-			class="absolute top-full mt-2 {align === 'right'
-				? 'right-0'
-				: 'left-0'} z-50 w-[344px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-subtle bg-overlay p-4 shadow-2xl"
-		>
-			<div class="flex items-center justify-between mb-3">
-				<span class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-					Appearance
-				</span>
-				<span class="text-[11px] text-ink-muted">
-					{activeThemeObj.name}
-				</span>
+{#snippet pickerContent()}
+	<div class="flex flex-col gap-3">
+		<div>
+			<div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mb-1.5">
+				Appearance
 			</div>
-
-			<div class="grid grid-cols-3 gap-1 rounded-xl bg-canvas p-1 border border-subtle mb-4">
-				{#each modes as item (item.id)}
+			<div class="grid grid-cols-3 gap-1 rounded-xl bg-base p-1 border border-subtle">
+				{#each modes as mode (mode.id)}
 					<button
 						type="button"
-						onclick={() => setColorMode(item.id)}
-						class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-all cursor-pointer {themeState.mode ===
-						item.id
-							? 'bg-elevated text-ink shadow-sm'
+						onclick={() => setColorMode(mode.id)}
+						class="flex items-center justify-center gap-1 rounded-lg py-1.5 px-2 text-xs font-medium transition-all cursor-pointer {themeState.mode ===
+						mode.id
+							? 'bg-elevated text-ink shadow-sm ring-1 ring-inset ring-black/10 dark:ring-white/10'
 							: 'text-ink-secondary hover:text-ink'}"
 					>
-						{#if item.id === 'dark'}
-							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
-							</svg>
-						{:else if item.id === 'light'}
-							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<circle cx="12" cy="12" r="4" />
-								<path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
-							</svg>
-						{:else}
-							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<rect x="2" y="3" width="20" height="14" rx="2" />
-								<path stroke-linecap="round" d="M8 21h8m-4-4v4" />
-							</svg>
-						{/if}
-						<span>{item.label}</span>
+						<Icon name={mode.icon} size={14} />
+						<span>{mode.label}</span>
 					</button>
 				{/each}
 			</div>
+		</div>
 
-			<div class="mb-2">
-				<span class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-					Color Theme
-				</span>
+		<div>
+			<div class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mb-1.5">
+				Color Theme
 			</div>
-
-			<div class="grid grid-cols-2 gap-2">
-				{#each THEMES as item (item.id)}
-					{@const isSelected = themeState.theme === item.id}
-					{@const swatchAccent = themeState.resolvedDark ? item.accentDark : item.accentLight}
-					{@const swatchSurface = themeState.resolvedDark ? item.surfaceDark : item.surfaceLight}
+			<div class="grid grid-cols-2 gap-1.5">
+				{#each THEMES as theme (theme.id)}
+					{@const selected = themeState.theme === theme.id}
+					{@const swatch = themeState.resolvedDark ? theme.accentDark : theme.accentLight}
 					<button
 						type="button"
-						data-theme-option={item.id}
-						onclick={() => setTheme(item.id)}
-						class="group flex items-center gap-2.5 rounded-xl p-2 text-start border transition-all cursor-pointer {isSelected
+						onclick={() => setTheme(theme.id)}
+						class="flex items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-all cursor-pointer border {selected
 							? 'border-brand bg-brand-soft'
-							: 'border-subtle bg-elevated/70 hover:bg-highlight'}"
+							: 'border-subtle bg-base/70 hover:bg-highlight'}"
 					>
 						<span
-							class="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-subtle overflow-hidden"
-							style="background-color: {swatchSurface};"
+							class="h-4 w-4 rounded-full shrink-0 flex items-center justify-center shadow-sm ring-1 ring-inset ring-black/15 dark:ring-white/15"
+							style="background-color: {swatch};"
 						>
-							<span
-								class="h-3.5 w-3.5 rounded-full shadow-sm transition-transform group-hover:scale-110"
-								style="background-color: {swatchAccent};"
-							></span>
+							{#if selected}
+								<Icon
+									name="checkmark"
+									size={11}
+									class={theme.id === 'monochrome' && themeState.resolvedDark
+										? 'text-zinc-900'
+										: 'text-white'}
+								/>
+							{/if}
 						</span>
-						<span class="min-w-0 flex-1">
-							<span class="block text-xs font-semibold text-ink truncate">
-								{item.name}
-							</span>
-							<span class="block text-[10px] text-ink-muted truncate">
-								{item.tagline}
-							</span>
+						<span class="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
+							{theme.name}
 						</span>
 					</button>
 				{/each}
 			</div>
 		</div>
-	{/if}
-</div>
+	</div>
+{/snippet}
+
+{#if embedded}
+	<div class="px-2.5 py-2">
+		{@render pickerContent()}
+	</div>
+{:else}
+	<div bind:this={wrapper} class="relative">
+		<button
+			type="button"
+			onclick={() => (open = !open)}
+			aria-haspopup="true"
+			aria-expanded={open}
+			aria-label="Appearance and color theme"
+			title="Theme & appearance"
+			class="flex items-center gap-2 h-9 px-2.5 sm:px-3 rounded-full bg-elevated hover:bg-highlight border border-subtle text-ink transition-colors cursor-pointer"
+		>
+			<span
+				class="h-3.5 w-3.5 rounded-full ring-2 ring-white/15 shrink-0"
+				style="background-color: {themeState.resolvedDark
+					? activeTheme.accentDark
+					: activeTheme.accentLight};"
+			></span>
+			<span class="hidden md:inline text-xs font-medium text-ink-secondary">
+				{activeTheme.name}
+			</span>
+		</button>
+
+		{#if open}
+			<div
+				transition:scale={{ duration: 150, start: 0.96 }}
+				role="dialog"
+				aria-label="Theme settings"
+				class="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl border border-subtle bg-overlay p-4 shadow-2xl"
+			>
+				{@render pickerContent()}
+			</div>
+		{/if}
+	</div>
+{/if}

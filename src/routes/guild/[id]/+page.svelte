@@ -4,14 +4,22 @@
 	import { env } from '$env/dynamic/public';
 	import {
 		GuildSelector,
+		Icon,
 		Navbar,
+		PlayerDock,
 		ServerSidebar,
 		TrackCard,
-		TrackSearchBar,
-		VersionBanner
+		TrackSearchBar
 	} from '$components';
-	import { AudioLines, Snooze } from '$components/icons';
-	import { featureMap, initialWebUserState, toastOptions } from '$lib/constants';
+	import { featureMap, toastOptions } from '$lib/constants';
+	import {
+		detachGlobalPlayerListeners,
+		releaseGuildPageOwnership,
+		sessionState,
+		setSessionGuilds,
+		setSessionUser,
+		syncActiveSessionFromGuildPage
+	} from '$lib/session.svelte';
 	import { recordServerVersion, state as states } from '$lib/states.svelte';
 	import {
 		errorToast,
@@ -19,7 +27,6 @@
 		fetchUser,
 		fetchVersion,
 		formatSessionAction,
-		formatTrackDuration,
 		friendlyTimeString,
 		getGuildIconURL,
 		getInitials,
@@ -29,7 +36,7 @@
 		infoToast,
 		join,
 		lazy,
-		preload,
+		parseActivityDetails,
 		request,
 		scrollChildIntoView,
 		signout,
@@ -43,31 +50,8 @@
 	import { msToTime, msToTimeString } from '@zptxdev/zptx-lib';
 	import chroma from 'chroma-js';
 	import ColorThief from 'colorthief';
-	import {
-		Checkbox,
-		Dropdown,
-		DropdownGroup,
-		DropdownHeader,
-		DropdownItem,
-		Toggle,
-		Tooltip
-	} from 'flowbite-svelte';
-	import {
-		AdjustmentsVerticalOutline,
-		ArrowsRepeatCountOutline,
-		ArrowsRepeatOutline,
-		BackwardStepSolid,
-		CheckOutline,
-		ChevronDownOutline,
-		ForwardStepSolid,
-		ListMusicOutline,
-		ShuffleOutline,
-		VolumeDownOutline,
-		VolumeMuteOutline,
-		VolumeUpOutline
-	} from 'flowbite-svelte-icons';
+	import { Toggle } from 'flowbite-svelte';
 	import { onMount } from 'svelte';
-	import RangeSlider from 'svelte-range-slider-pips';
 	import { SvelteDate } from 'svelte/reactivity';
 	import type { PageData } from './$types';
 
@@ -78,9 +62,12 @@
 	let positionUpdateInterval: any;
 	let date = new SvelteDate();
 
-	let guild: WebGuild = $state({} as WebGuild);
-	let guilds: WebGuild[] = $state([]);
-	let user: WebUser = $state(initialWebUserState);
+	let guilds: WebGuild[] = $derived(sessionState.guilds);
+	let user: WebUser = $derived(sessionState.user);
+	let guild: WebGuild = $derived(
+		sessionState.guilds.find((g) => g.id === data.guildId) ?? ({} as WebGuild)
+	);
+	let localUserInVoice = $state(false);
 
 	let addTrackLoading = $state(false);
 	let addTrackValue = $state('');
@@ -94,6 +81,11 @@
 	let rightPanelMode: 'now-playing' | 'lyrics' = $state('now-playing');
 	let sidebarCollapsed = $state(false);
 	let settingsPopoverOpen = $state(false);
+	let requesterFilterOpen = $state(false);
+	let clearMenuOpen = $state(false);
+	let requesterFilterContainer = $state<HTMLDivElement | null>(null);
+	let clearMenuContainer = $state<HTMLDivElement | null>(null);
+	let instanceDropdownContainer = $state<HTMLDivElement | null>(null);
 	let capabilities: string[] = $state([]);
 	let healthWarning: string | null = $state(null);
 
@@ -149,18 +141,30 @@
 	let instanceBotIds = $derived(
 		instances.map((inst) => inst.botUserId).filter((id): id is string => Boolean(id))
 	);
-	let inactiveLessTimeouts = $derived(!player.connected || player.playing?.nothingPlaying);
-	let hasTimeout = $derived(player.timeout || player.pauseTimeout);
-	let inactive = $derived(inactiveLessTimeouts || hasTimeout);
+	let inactiveLessTimeouts = $derived(Boolean(!player.connected || player.playing?.nothingPlaying));
+	let hasTimeout = $derived(Boolean(player.timeout || player.pauseTimeout));
+	let inactive = $derived(Boolean(inactiveLessTimeouts || hasTimeout));
 	let inVoiceChannel = $derived(Boolean(player.connected && player.channel));
 	let leavingInMs = $derived((player.timeout || player.pauseTimeout) - date.getTime());
 	let leavingIn = $derived(friendlyTimeString(msToTime(Math.max(0, leavingInMs))));
+	let idleDockTitle = $derived(
+		!settings?.stay?.enabled && hasTimeout ? 'Idle' : 'Sleeping'
+	);
+	let idleDockSubtitle = $derived(
+		!settings?.stay?.enabled && hasTimeout
+			? `Leaving ${leavingInMs > 1000 ? `in ${leavingIn}` : 'now'}`
+			: !player.connected
+				? 'Add a song to start playing'
+				: '24/7 Stay active'
+	);
 	let hasManageServerPermissions = $derived(hasManageServerPermissionsUtil(guild?.permissions));
 	let isAd = $derived(player.playing.track?.isAd === true);
 	let hasTrackPermissions = $derived(
 		!isAd && (player.playing.track?.requesterId === user.id || hasManageServerPermissions)
 	);
-	let hasVoteSkipped = $derived(!inactive && player.playing.skip?.users?.includes(user.id));
+	let hasVoteSkipped = $derived(
+		Boolean(!inactive && player.playing.skip?.users?.includes(user.id))
+	);
 	let skipVoteCount = $derived(player.playing.skip?.users?.length ?? 0);
 	let skipVoteRequired = $derived(player.playing.skip?.required ?? 0);
 	let volume = $derived(player.volume ?? 100);
@@ -382,13 +386,38 @@
 		}
 	}
 
+	const voiceActionTypes = new Set([
+		'add',
+		'paused',
+		'shuffle',
+		'loop',
+		'seek',
+		'previous',
+		'skip',
+		'volume',
+		'unmute',
+		'bassboost',
+		'nightcore',
+		'clear'
+	]);
+
 	function emitUpdate(
 		payload: { type: string; value?: unknown },
 		callback: (response: { status: string; instanceId?: string }) => void
 	) {
 		const args: unknown[] = [guild.id, payload];
 		if (selectedInstanceId) args.push(selectedInstanceId);
-		states.socket.emit('update', args, callback);
+		states.socket.emit('update', args, (response: { status: string; instanceId?: string }) => {
+			if (response.status === 'success') {
+				if (payload.type === 'disconnect') {
+					localUserInVoice = false;
+				} else if (voiceActionTypes.has(payload.type)) {
+					localUserInVoice = true;
+				}
+				syncGuildSession();
+			}
+			callback(response);
+		});
 	}
 
 	function addTrackQuery(query: string) {
@@ -411,6 +440,7 @@
 	}
 
 	function clearQueueAction(mode: 'all' | 'mine') {
+		clearMenuOpen = false;
 		if (inactive || !hasClearCapability) return;
 		emitUpdate({ type: 'clear', value: mode }, (response) => {
 			if (response.status !== 'success') {
@@ -675,9 +705,17 @@
 		});
 	}
 
-	function positionFormatter(val: number): string {
-		return msToTimeString(msToTime(val), true);
+	let loadedGuildId = $state('');
+
+	function syncGuildSession() {
+		const targetGuildId = guild?.id || data.guildId;
+		if (!targetGuildId) return;
+		const userInVoice = Boolean(
+			player.connected && (guild?.userInVoiceWithBot || localUserInVoice)
+		);
+		syncActiveSessionFromGuildPage(targetGuildId, selectedInstanceId, player, userInVoice);
 	}
+
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	function getPosition(playing: any): number {
 		return playing.nothingPlaying ? 0 : playing.elapsed;
@@ -687,22 +725,18 @@
 			position.current += 1000;
 		}
 	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function positionDragStarted(event: any) {
+	function positionDragStarted() {
 		position.dragging = true;
-		position.current = parseInt(event.detail.value);
 	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function positionDragChanged(event: any) {
+	function positionDragChanged(value: number) {
 		position.dragging = true;
-		position.current = parseInt(event.detail.value);
+		position.current = value;
 	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function positionDragStopped(event: any) {
+	function positionDragStopped(value: number) {
 		position.dragging = true;
-		position.current = parseInt(event.detail.value);
+		position.current = value;
 		if (player.connected && !player.playing?.nothingPlaying) {
-			emitUpdate({ type: 'seek', value: parseInt(event.detail.value) }, (response) => {
+			emitUpdate({ type: 'seek', value }, (response) => {
 				if (response.status !== 'success') {
 					position.current = position.lastKnown;
 					position.dragging = false;
@@ -711,32 +745,28 @@
 				}
 				position.lastKnown = position.current;
 				position.dragging = false;
+				syncGuildSession();
 			});
+		} else {
+			position.dragging = false;
 		}
 	}
-	function volumeFormatter(val: number): string {
-		return `${val}%`;
+	function volumeDragChanged(value: number) {
+		currentVolume = value;
 	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function volumeDragStarted(event: any) {
-		currentVolume = parseInt(event.detail.value);
-	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function volumeDragChanged(event: any) {
-		currentVolume = parseInt(event.detail.value);
-	}
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function volumeDragStopped(event: any) {
-		currentVolume = parseInt(event.detail.value);
-		emitUpdate({ type: 'volume', value: parseInt(event.detail.value) }, (response) => {
+	function volumeDragStopped(value: number) {
+		const previousVolume = player.volume ?? 100;
+		currentVolume = value;
+		emitUpdate({ type: 'volume', value }, (response) => {
 			if (response.status !== 'success') {
-				player.volume = parseInt(event.detail.startValue);
+				player.volume = previousVolume;
 				currentVolume = -1;
 				errorToast(getUpdateErrorMessage(response.status, 'Failed to update the volume.'));
 				return;
 			}
-			player.volume = parseInt(event.detail.value);
+			player.volume = value;
 			currentVolume = -1;
+			syncGuildSession();
 		});
 	}
 
@@ -786,6 +816,8 @@
 		};
 		queueSearchValue = '';
 		queueSearchFilterIds = [];
+		requesterFilterOpen = false;
+		clearMenuOpen = false;
 	}
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -802,6 +834,7 @@
 			}
 			await getLyrics();
 		}
+		syncGuildSession();
 	}
 
 	async function switchInstance(targetInstanceId: string) {
@@ -847,15 +880,18 @@
 	}
 
 	async function loadData() {
+		const targetGuildId = data.guildId;
 		loading = true;
+		detachGlobalPlayerListeners();
 		detachSocketListeners();
 
-		const previousGuildId = guild?.id;
+		const previousGuildId = loadedGuildId;
 		resetPlayerView();
 		healthWarning = null;
-		if (previousGuildId !== data.guildId) {
+		if (previousGuildId !== targetGuildId) {
 			instances = [];
 			selectedInstanceId = undefined;
+			localUserInVoice = false;
 		}
 
 		try {
@@ -865,7 +901,7 @@
 					? Promise.resolve(null)
 					: fetchVersion(states.socket, 800)
 			]);
-			user = userRes.user;
+			setSessionUser(userRes.user);
 			if (versionRes?.status === 'success') {
 				recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
 				if (Array.isArray(versionRes.capabilities) && capabilities.length === 0) {
@@ -877,21 +913,23 @@
 			states.manualLoading = false;
 			const guildsRes = await fetchGuilds(states.socket, data.token as string);
 			recordServerVersion(guildsRes.version);
-			guilds = guildsRes.guilds;
-			if (!guilds?.some((g) => g.id === data.guildId)) {
+			setSessionGuilds(guildsRes.guilds ?? []);
+			const matchedGuild = sessionState.guilds.find((g) => g.id === targetGuildId);
+			if (!matchedGuild) {
 				return goto('/dashboard');
 			}
-			guild = guilds.find((g) => g.id === data.guildId) as WebGuild;
-			if (!guild.botInGuild) {
-				if ((Number(guild.permissions) & 0x20) !== 0) {
+			loadedGuildId = matchedGuild.id;
+			localUserInVoice = Boolean(matchedGuild.userInVoiceWithBot);
+			if (!matchedGuild.botInGuild) {
+				if ((Number(matchedGuild.permissions) & 0x20) !== 0) {
 					return goto(
-						`https://discord.com/api/oauth2/authorize?client_id=${env.PUBLIC_DISCORD_CLIENT_ID}&redirect_uri=${location.origin}&response_type=code&scope=applications.commands%20bot&permissions=3459072&guild_id=${data.guildId}`
+						`https://discord.com/api/oauth2/authorize?client_id=${env.PUBLIC_DISCORD_CLIENT_ID}&redirect_uri=${location.origin}&response_type=code&scope=applications.commands%20bot&permissions=3459072&guild_id=${targetGuildId}`
 					);
 				}
 				return goto('/dashboard');
 			}
 			try {
-				const instRes = await request(states.socket, guild.id, 'instances');
+				const instRes = await request(states.socket, matchedGuild.id, 'instances');
 				if (Array.isArray(instRes.capabilities)) capabilities = instRes.capabilities;
 				recordServerVersion(instRes.version, instRes.capabilities);
 				if (instRes.response?.instances?.length) {
@@ -910,21 +948,22 @@
 				instances = [];
 				selectedInstanceId = undefined;
 			}
-			const joinRes = await join(states.socket, data.guildId, selectedInstanceId);
+			const joinRes = await join(states.socket, targetGuildId, selectedInstanceId);
 			if (joinRes.instanceId && instances.length > 0) {
 				selectedInstanceId = joinRes.instanceId;
 			}
-			const p = await request(states.socket, guild.id, 'player', selectedInstanceId);
+			const p = await request(states.socket, matchedGuild.id, 'player', selectedInstanceId);
 			if (Array.isArray(p.capabilities)) capabilities = p.capabilities;
 			recordServerVersion(p.version, p.capabilities);
 			if (p.response !== null) player = { ...p.response, connected: true };
-			const s = await request(states.socket, guild.id, 'settings');
+			const s = await request(states.socket, matchedGuild.id, 'settings');
 			if (Array.isArray(s.capabilities) && capabilities.length === 0) {
 				capabilities = s.capabilities;
 			}
 			recordServerVersion(s.version, s.capabilities);
 			if (s.response) settings = s.response;
 			loading = false;
+			syncGuildSession();
 		} catch {
 			await signout();
 			return goto('/');
@@ -953,6 +992,7 @@
 				} else if (position.dragging) {
 					position.lastKnown = getPosition(playing);
 				}
+				syncGuildSession();
 				getLyrics();
 			});
 			states.socket.on('queueUpdate', (q) => {
@@ -967,9 +1007,11 @@
 			});
 			states.socket.on('loopUpdate', (loopVal) => {
 				player.loop = loopVal;
+				syncGuildSession();
 			});
 			states.socket.on('shuffleUpdate', (shuffleVal) => {
 				player.shuffle = shuffleVal;
+				syncGuildSession();
 			});
 			states.socket.on('pauseUpdate', (paused) => {
 				player.paused = paused;
@@ -981,24 +1023,30 @@
 					clearInterval(positionUpdateInterval);
 					positionUpdateInterval = setInterval(positionUpdateIntervalFn, 1000);
 				}
+				syncGuildSession();
 			});
 			states.socket.on('volumeUpdate', (vol) => {
 				player.volume = vol;
+				syncGuildSession();
 			});
 			states.socket.on('channelUpdate', (channel) => {
 				player.channel = channel;
+				syncGuildSession();
 			});
 			states.socket.on('textChannelUpdate', (textChannel) => {
 				player.textChannel = textChannel;
 			});
 			states.socket.on('timeoutUpdate', (timeout) => {
 				player.timeout = timeout;
+				syncGuildSession();
 			});
 			states.socket.on('pauseTimeoutUpdate', (pauseTimeout) => {
 				player.pauseTimeout = pauseTimeout;
+				syncGuildSession();
 			});
 			states.socket.on('playerDisconnect', () => {
 				heroTintHex = '';
+				localUserInVoice = false;
 				player.queue = [];
 				player.volume = 100;
 				player.loop = 0;
@@ -1013,6 +1061,7 @@
 				position.current = 0;
 				position.lastKnown = 0;
 				clearInterval(positionUpdateInterval);
+				syncGuildSession();
 			});
 			states.socket.on('stayFeatureUpdate', (st) => {
 				if (settings.stay) settings.stay.enabled = st.enabled;
@@ -1093,7 +1142,8 @@
 	});
 
 	$effect(() => {
-		if (page.data.guildId !== guild?.id && !loading) {
+		const nextGuildId = page.data.guildId;
+		if (nextGuildId && nextGuildId !== loadedGuildId && !loading) {
 			loadData();
 		}
 	});
@@ -1116,7 +1166,28 @@
 			}
 		};
 
+		const handlePointerDown = (event: MouseEvent) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (requesterFilterOpen && !requesterFilterContainer?.contains(target)) {
+				requesterFilterOpen = false;
+			}
+			if (clearMenuOpen && !clearMenuContainer?.contains(target)) {
+				clearMenuOpen = false;
+			}
+			if (instanceDropdownOpen && !instanceDropdownContainer?.contains(target)) {
+				instanceDropdownOpen = false;
+			}
+		};
+
 		const handleKeydown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				requesterFilterOpen = false;
+				clearMenuOpen = false;
+				instanceDropdownOpen = false;
+				settingsPopoverOpen = false;
+				return;
+			}
 			const activeEl = document.activeElement;
 			const isTyping =
 				activeEl instanceof HTMLInputElement ||
@@ -1154,6 +1225,7 @@
 			}
 		};
 
+		document.addEventListener('mousedown', handlePointerDown);
 		document.addEventListener('keydown', handleKeydown);
 		states.socket.on('disconnect', handleDisconnect);
 		states.socket.on('connect', handleConnect);
@@ -1172,7 +1244,9 @@
 			detachSocketListeners();
 			states.socket.off('disconnect', handleDisconnect);
 			states.socket.off('connect', handleConnect);
+			document.removeEventListener('mousedown', handlePointerDown);
 			document.removeEventListener('keydown', handleKeydown);
+			releaseGuildPageOwnership();
 		};
 	});
 </script>
@@ -1203,7 +1277,7 @@
 			{/if}
 		</span>
 		<span class="truncate">{guild.name ?? 'Servers'}</span>
-		<ChevronDownOutline class="w-3.5 h-3.5 text-ink-muted shrink-0" />
+		<Icon name="chevron-down" size={14} class="text-ink-muted shrink-0" />
 	</button>
 {/snippet}
 
@@ -1345,44 +1419,6 @@
 	</div>
 {/snippet}
 
-{#snippet volumeControl(mobile = false)}
-	<div class="flex items-center gap-1.5 {mobile ? 'w-full' : ''}">
-		<button
-			id={mobile ? 'mute-mobile' : 'mute'}
-			type="button"
-			aria-label={(currentVolume !== -1 ? currentVolume : volume) === 0 ? 'Unmute' : 'Mute'}
-			onclick={mute}
-			disabled={!inVoiceChannel}
-			class="flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary hover:text-ink transition-colors {inVoiceChannel
-				? 'cursor-pointer'
-				: 'opacity-40 cursor-not-allowed'}"
-		>
-			{#if (currentVolume !== -1 ? currentVolume : volume) >= 50}
-				<VolumeUpOutline class="w-4.5 h-4.5" />
-			{:else if (currentVolume !== -1 ? currentVolume : volume) > 0}
-				<VolumeDownOutline class="w-4.5 h-4.5" />
-			{:else}
-				<VolumeMuteOutline class="w-4.5 h-4.5" />
-			{/if}
-		</button>
-		<div class={mobile ? 'flex-1' : 'w-24'}>
-			<RangeSlider
-				class="w-full text-[10px] slider"
-				range="min"
-				float
-				formatter={volumeFormatter}
-				min={0}
-				max={100}
-				value={currentVolume !== -1 ? currentVolume : volume}
-				disabled={!inVoiceChannel}
-				on:start={volumeDragStarted}
-				on:change={volumeDragChanged}
-				on:stop={volumeDragStopped}
-			/>
-		</div>
-	</div>
-{/snippet}
-
 <SvelteToast options={toastOptions} />
 
 <GuildSelector bind:open={gsOpen} {guilds} currentGuildId={guild.id} />
@@ -1417,8 +1453,6 @@
 		/>
 	</div>
 
-	<VersionBanner class="px-2 pb-2 shrink-0" />
-
 	<!-- Middle 3-Pane Workspace -->
 	<div class="flex-1 min-h-0 flex gap-2 px-2 pb-2 overflow-hidden">
 		<!-- Left Pane: Collapsible Server Library -->
@@ -1441,7 +1475,7 @@
 			></div>
 
 			<!-- Stage Header -->
-			<div class="relative z-10 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-subtle shrink-0">
+			<div class="relative z-20 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-subtle shrink-0">
 				<div class="flex items-center gap-3 min-w-0">
 					<button
 						type="button"
@@ -1472,35 +1506,102 @@
 							</h1>
 
 							{#if hasMultipleInstances && selectedInstance}
-								<button
-									id="instance-switcher"
-									type="button"
-									disabled={switchingInstance}
-									class="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-elevated/90 hover:bg-highlight px-2.5 py-1 text-xs font-semibold text-ink transition-colors cursor-pointer disabled:opacity-60 max-w-52 shrink-0"
-								>
-									<span
-										class="h-2 w-2 rounded-full shrink-0 {!selectedInstance.idle
-											? 'bg-live'
-											: selectedInstance.channelName
-												? 'bg-amber-400'
-												: 'bg-ink-muted'}"
-									></span>
-									<span class="truncate">
-										{getInstanceLabel(selectedInstance)}
-										{#if selectedInstance.channelName}
-											<span class="opacity-70 font-normal"> · #{selectedInstance.channelName}</span>
-										{/if}
-									</span>
-									<ChevronDownOutline class="w-3 h-3 text-ink-muted shrink-0" />
-								</button>
+								<div class="relative" bind:this={instanceDropdownContainer}>
+									<button
+										id="instance-switcher"
+										type="button"
+										disabled={switchingInstance}
+										aria-expanded={instanceDropdownOpen}
+										aria-haspopup="menu"
+										onclick={() => (instanceDropdownOpen = !instanceDropdownOpen)}
+										class="inline-flex items-center gap-1.5 rounded-full border border-subtle bg-elevated/90 hover:bg-highlight px-2.5 py-1 text-xs font-semibold text-ink transition-colors cursor-pointer disabled:opacity-60 max-w-52 shrink-0"
+									>
+										<span
+											class="h-2 w-2 rounded-full shrink-0 {!selectedInstance.idle
+												? 'bg-live'
+												: selectedInstance.channelName
+													? 'bg-amber-400'
+													: 'bg-ink-muted'}"
+										></span>
+										<span class="truncate">
+											{getInstanceLabel(selectedInstance)}
+											{#if selectedInstance.channelName}
+												<span class="opacity-70 font-normal"> · #{selectedInstance.channelName}</span>
+											{/if}
+										</span>
+										<Icon
+											name="chevron-down"
+											size={12}
+											class="text-ink-muted shrink-0 transition-transform duration-150 {instanceDropdownOpen
+												? 'rotate-180'
+												: ''}"
+										/>
+									</button>
+
+									{#if instanceDropdownOpen}
+										<div
+											role="menu"
+											class="absolute start-0 top-full mt-2 z-50 min-w-64 max-w-80 rounded-2xl border border-subtle bg-overlay shadow-2xl overflow-hidden"
+										>
+											<div class="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted border-b border-subtle">
+												Instances ({instances.length})
+											</div>
+											<div class="p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
+												{#each instances as inst (inst.instanceId)}
+													<button
+														type="button"
+														role="menuitem"
+														onclick={() => switchInstance(inst.instanceId)}
+														class="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-start hover:bg-highlight transition-colors cursor-pointer"
+													>
+														<span
+															class="w-2.5 h-2.5 rounded-full shrink-0 {!inst.idle
+																? 'bg-live'
+																: inst.channelName
+																	? 'bg-amber-400'
+																	: 'bg-ink-muted'}"
+														></span>
+														<div class="flex flex-col min-w-0 flex-1">
+															<div class="flex items-center gap-1.5">
+																<span class="font-semibold text-sm truncate text-ink">
+																	{getInstanceLabel(inst)}
+																</span>
+																{#if inst.role === 'main'}
+																	<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-highlight text-ink-secondary shrink-0">
+																		Main
+																	</span>
+																{/if}
+															</div>
+															<span class="text-xs text-ink-secondary truncate">
+																{#if !inst.idle && inst.track}
+																	{inst.channelName ? `#${inst.channelName} · ` : ''}{inst.track}
+																{:else if inst.channelName}
+																	#{inst.channelName} · Idle
+																{:else}
+																	Idle
+																{/if}
+															</span>
+														</div>
+														{#if inst.instanceId === selectedInstanceId}
+															<Icon name="checkmark" size={16} class="shrink-0 text-brand" />
+														{/if}
+													</button>
+												{/each}
+											</div>
+										</div>
+									{/if}
+								</div>
 							{/if}
 						</div>
 
 						<div class="mt-0.5 flex items-center gap-2 text-xs text-ink-secondary">
 							{#if inVoiceChannel}
-								<span class="inline-flex items-center gap-1.5">
-									<span class="h-1.5 w-1.5 rounded-full bg-live"></span>
-									<span class="truncate">Voice: <strong class="text-ink font-medium">{player.channel}</strong></span>
+								<span
+									class="inline-flex items-center gap-1.5 min-w-0"
+									title="Connected to voice channel {player.channel}"
+								>
+									<Icon name="headphones" size={14} class="text-brand shrink-0" />
+									<span class="truncate text-ink font-medium">{player.channel}</span>
 								</span>
 							{:else if !loading}
 								<span class="inline-flex items-center gap-1.5 text-ink-muted">
@@ -1574,13 +1675,13 @@
 											/>
 										{/key}
 									{:else}
-										<AudioLines size={28} class="text-brand" />
+										<Icon name="waveform" size={28} class="text-brand" />
 									{/if}
 								</div>
 
 								<div class="min-w-0 flex-1">
 									<div class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-brand">
-										<AudioLines size={12} class="text-brand" />
+										<Icon name="waveform" size={13} class="text-brand shrink-0" />
 										<span>{isAd ? 'Ad Break' : player.paused ? 'Paused' : 'Now Playing'}</span>
 										{#if player.filters?.bassboost}
 											<span class="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] text-brand normal-case tracking-normal">
@@ -1616,7 +1717,7 @@
 												onclick={() => (activeStageTab = 'lyrics')}
 												class="inline-flex items-center gap-1.5 rounded-full bg-base/80 hover:bg-highlight border border-subtle px-2.5 py-0.5 text-xs text-ink-secondary hover:text-ink transition-colors cursor-pointer max-w-full"
 											>
-												<ListMusicOutline class="w-3.5 h-3.5 text-brand shrink-0" />
+												<Icon name="waveform-text" size={14} class="text-brand shrink-0" />
 												<span class="truncate italic">"{activeLyricPreview}"</span>
 											</button>
 										{/if}
@@ -1627,13 +1728,10 @@
 					{/if}
 
 					<!-- Queue Toolbar -->
-					<div class="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+					<div class="relative z-20 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
 						<div class="relative flex-1 min-w-[200px] max-w-sm group">
 							<div class="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3">
-								<svg class="w-4 h-4 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-									<circle cx="11" cy="11" r="7" />
-									<path stroke-linecap="round" d="M20 20l-3.5-3.5" />
-								</svg>
+								<Icon name="search" size={16} class="text-ink-muted" />
 							</div>
 							<input
 								id="searchqueue"
@@ -1650,9 +1748,7 @@
 										aria-label="Clear queue filter"
 										class="p-1 text-ink-muted hover:text-ink cursor-pointer"
 									>
-										<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-											<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-										</svg>
+										<Icon name="dismiss" size={14} />
 									</button>
 								{:else}
 									<span class="pointer-events-none opacity-75 group-focus-within:opacity-0 transition-opacity flex items-center gap-0.5">
@@ -1673,28 +1769,126 @@
 								</span>
 							{/if}
 
-							<button
-								id="filter"
-								type="button"
-								class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer {queueSearchFilterIds.length >
-								0
-									? 'border-brand bg-brand-soft text-brand'
-									: 'border-subtle bg-elevated hover:bg-highlight text-ink-secondary hover:text-ink'}"
-							>
-								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-									<path stroke-linecap="round" stroke-linejoin="round" d="M3 5h18l-7 8v6l-4-2v-4L3 5z" />
-								</svg>
-								<span>Requester{queueSearchFilterIds.length > 0 ? ` (${queueSearchFilterIds.length})` : ''}</span>
-							</button>
-
-							{#if hasClearCapability && (player.queue?.length ?? 0) > 0 && (canClearAllQueue || hasOwnQueuedTracks)}
+							<!-- Native Requester Filter Popover -->
+							<div class="relative" bind:this={requesterFilterContainer}>
 								<button
-									id="clear-queue-trigger"
+									id="filter"
 									type="button"
-									class="inline-flex items-center gap-1.5 rounded-xl border border-subtle bg-elevated hover:bg-highlight px-3 py-2 text-xs font-semibold text-ink-secondary hover:text-rose-500 dark:hover:text-rose-400 transition-colors cursor-pointer"
+									aria-expanded={requesterFilterOpen}
+									aria-haspopup="menu"
+									onclick={() => {
+										clearMenuOpen = false;
+										requesterFilterOpen = !requesterFilterOpen;
+									}}
+									class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer {queueSearchFilterIds.length >
+									0
+										? 'border-brand bg-brand-soft text-brand'
+										: 'border-subtle bg-elevated hover:bg-highlight text-ink-secondary hover:text-ink'}"
 								>
-									<span>Clear</span>
+									<Icon name="filter" size={14} />
+									<span>Requester{queueSearchFilterIds.length > 0 ? ` (${queueSearchFilterIds.length})` : ''}</span>
 								</button>
+
+								{#if requesterFilterOpen}
+									<div
+										role="menu"
+										aria-label="Filter by requester"
+										class="absolute end-0 top-full mt-2 z-50 min-w-56 max-w-72 rounded-2xl border border-subtle bg-overlay shadow-2xl overflow-hidden"
+									>
+										<div class="flex items-center justify-between px-3.5 py-2 border-b border-subtle">
+											<span class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+												Filter by requester
+											</span>
+											{#if queueSearchFilterIds.length > 0}
+												<button
+													type="button"
+													onclick={() => (queueSearchFilterIds = [])}
+													class="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+												>
+													Reset
+												</button>
+											{/if}
+										</div>
+										<div class="p-1.5 max-h-64 overflow-y-auto space-y-0.5">
+											{#each uniqueRequesterTracks.toSorted(
+												// eslint-disable-next-line @typescript-eslint/no-explicit-any
+												(a: any, b: any) => (a.requesterTag ?? '').localeCompare(b.requesterTag ?? '')
+											) as track (track.requesterId)}
+												<label class="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-highlight transition-colors cursor-pointer">
+													<input
+														type="checkbox"
+														checked={queueSearchFilterIds.includes(track.requesterId)}
+														value={track.requesterId}
+														onchange={queueSearchFilterUpdated}
+														class="h-4 w-4 rounded border-subtle accent-[var(--brand)] cursor-pointer shrink-0"
+													/>
+													<span class="font-medium text-sm text-ink truncate">
+														{track.requesterTag ?? 'Unknown'}
+													</span>
+												</label>
+											{/each}
+											{#if uniqueRequesterTracks.length === 0}
+												<div class="px-3 py-2.5 text-xs text-ink-muted">
+													The queue is empty.
+												</div>
+											{/if}
+										</div>
+									</div>
+								{/if}
+							</div>
+
+							<!-- Native Clear Queue Popover -->
+							{#if hasClearCapability && (player.queue?.length ?? 0) > 0 && (canClearAllQueue || hasOwnQueuedTracks)}
+								<div class="relative" bind:this={clearMenuContainer}>
+									<button
+										id="clear-queue-trigger"
+										type="button"
+										aria-expanded={clearMenuOpen}
+										aria-haspopup="menu"
+										onclick={() => {
+											requesterFilterOpen = false;
+											clearMenuOpen = !clearMenuOpen;
+										}}
+										class="inline-flex items-center gap-1.5 rounded-xl border border-subtle bg-elevated hover:bg-highlight px-3 py-2 text-xs font-semibold text-ink-secondary hover:text-rose-500 dark:hover:text-rose-400 transition-colors cursor-pointer"
+									>
+										<Icon name="delete" size={14} />
+										<span>Clear</span>
+									</button>
+
+									{#if clearMenuOpen}
+										<div
+											role="menu"
+											aria-label="Clear Queue"
+											class="absolute end-0 top-full mt-2 z-50 min-w-48 rounded-2xl border border-subtle bg-overlay shadow-2xl overflow-hidden"
+										>
+											<div class="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted border-b border-subtle">
+												Clear Queue
+											</div>
+											<div class="p-1.5 space-y-0.5">
+												{#if hasOwnQueuedTracks}
+													<button
+														type="button"
+														role="menuitem"
+														onclick={() => clearQueueAction('mine')}
+														class="w-full text-start rounded-xl px-3 py-2 text-xs font-medium text-ink hover:bg-highlight transition-colors cursor-pointer"
+													>
+														Clear my tracks
+													</button>
+												{/if}
+												{#if canClearAllQueue}
+													<button
+														type="button"
+														role="menuitem"
+														onclick={() => clearQueueAction('all')}
+														class="w-full text-start rounded-xl px-3 py-2 text-xs font-semibold text-rose-500 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+													>
+														Clear entire queue
+													</button>
+												{/if}
+											</div>
+										</div>
+									{/if}
+								</div>
 							{/if}
 						</div>
 					</div>
@@ -1758,11 +1952,7 @@
 						{#if player.playing?.nothingPlaying || queue.length === 0}
 							<div class="flex flex-col items-center justify-center text-center py-12 px-4">
 								<div class="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-elevated border border-subtle text-ink-muted">
-									<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-										<path stroke-linecap="round" stroke-linejoin="round" d="M9 18V5l12-2v13" />
-										<circle cx="6" cy="18" r="3" />
-										<circle cx="18" cy="16" r="3" />
-									</svg>
+									<Icon name="music-note-2" size={24} />
 								</div>
 								<span class="font-display text-lg font-bold text-ink">
 									{player.playing?.nothingPlaying
@@ -1812,8 +2002,25 @@
 											{/if}
 										</div>
 										{#if entry.details}
-											<p class="mt-1 text-xs text-ink-secondary break-words">
-												{entry.details}
+											<p class="mt-1 text-xs text-ink-secondary break-words leading-relaxed">
+												{#each parseActivityDetails(entry.details) as token, tIdx (tIdx)}
+													{#if token.type === 'link'}
+														<a
+															href={token.href}
+															target="_blank"
+															rel="noopener noreferrer"
+															class="text-brand hover:underline font-medium"
+														>
+															{token.label}
+														</a>
+													{:else if token.type === 'code'}
+														<code class="rounded bg-highlight px-1.5 py-0.5 font-mono text-[11px] text-ink">
+															{token.value}
+														</code>
+													{:else}
+														{token.value}
+													{/if}
+												{/each}
 											</p>
 										{/if}
 									</div>
@@ -1864,9 +2071,7 @@
 						aria-label="Close side panel"
 						class="flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-highlight transition-colors cursor-pointer"
 					>
-						<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-						</svg>
+						<Icon name="dismiss" size={16} />
 					</button>
 				</div>
 
@@ -1889,14 +2094,14 @@
 									class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
 									style="background: radial-gradient(circle at 50% 40%, var(--brand-soft) 0%, transparent 72%);"
 								>
-									<AudioLines size={44} class="text-brand" />
+									<Icon name="waveform" size={44} class="text-brand" />
 									<span class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
 										{isAd ? 'Ad Break' : player.paused ? 'Paused' : 'Now Playing'}
 									</span>
 								</div>
 							{:else}
 								<div class="flex flex-col items-center gap-2 text-ink-muted p-6 text-center">
-									<Snooze class="w-10 h-10 fill-current opacity-60" />
+									<Icon name="sleep" size={40} class="opacity-65" />
 									<span class="text-xs font-medium">
 										{inVoiceChannel ? 'Session idle' : 'No active playback'}
 									</span>
@@ -1975,9 +2180,7 @@
 								onclick={disconnectSession}
 								class="w-full flex items-center justify-center gap-2 rounded-xl border border-subtle bg-elevated hover:bg-rose-500/15 hover:border-rose-500/30 hover:text-rose-500 dark:hover:text-rose-400 py-2.5 text-xs font-semibold text-ink-secondary transition-colors cursor-pointer"
 							>
-								<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-									<path stroke-linecap="round" stroke-linejoin="round" d="M18.36 6.64a9 9 0 11-12.73 0M12 2v10" />
-								</svg>
+								<Icon name="plug-disconnected" size={16} />
 								<span>Disconnect from voice</span>
 							</button>
 						{/if}
@@ -1989,390 +2192,49 @@
 		{/if}
 	</div>
 
-	<!-- Bottom Persistent Spotify-style Player Dock -->
-	<footer class="h-[88px] sm:h-[90px] w-full bg-canvas border-t border-subtle px-3 sm:px-5 flex items-center justify-between gap-2.5 sm:gap-3 shrink-0 z-30">
-		<!-- Left: Active Track Summary -->
-		<div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-none sm:w-auto md:w-[30%] max-w-[46%] sm:max-w-[42%] md:max-w-none">
-			{#if !loading && !inactiveLessTimeouts && !player.pauseTimeout}
-				<div class="h-11 w-11 sm:h-14 sm:w-14 shrink-0 rounded-xl overflow-hidden bg-elevated border border-subtle shadow-md flex items-center justify-center">
-					{#if player.playing.track?.info.artworkUrl}
-						{#key player.playing.track.info.artworkUrl}
-							<img
-								crossorigin="anonymous"
-								src=""
-								use:lazy={player.playing.track.info.artworkUrl}
-								alt={player.playing.track.info.title}
-								class="h-full w-full object-cover opacity-0 transition-opacity duration-300 drag-none"
-							/>
-						{/key}
-					{:else}
-						<AudioLines size={18} class="text-brand" />
-					{/if}
-				</div>
-				<div class="min-w-0 flex flex-col">
-					<span class="text-xs sm:text-sm font-semibold text-ink truncate">
-						{isAd ? 'Ad Break' : player.playing.track?.info.title}
-					</span>
-					<span class="text-[11px] sm:text-xs text-ink-secondary truncate">
-						{isAd ? 'Please wait...' : player.playing.track?.info.author}
-					</span>
-				</div>
-			{:else}
-				<div class="min-w-0 flex flex-col">
-					{#if loading || Object.keys(settings).length === 0}
-						<div class="h-3.5 w-28 rounded-full bg-highlight animate-pulse"></div>
-						<div class="h-2.5 w-40 rounded-full bg-elevated animate-pulse mt-2"></div>
-					{:else}
-						<span class="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
-							<span>{!settings?.stay?.enabled && hasTimeout ? 'Idle' : 'Sleeping'}</span>
-							<Snooze class="w-3.5 h-3.5 fill-current text-ink-muted" />
-						</span>
-						<span class="text-xs text-ink-secondary truncate">
-							{#if !settings?.stay?.enabled && hasTimeout}
-								Leaving {leavingInMs > 1000 ? `in ${leavingIn}` : 'now'}
-							{:else if !player.connected}
-								Add a song to start playing
-							{:else}
-								24/7 Stay active
-							{/if}
-						</span>
-					{/if}
-				</div>
-			{/if}
-		</div>
-
-		<!-- Center: Transport Controls + Scrubber -->
-		<div class="flex flex-col items-center justify-center gap-1.5 flex-1 max-w-xl">
-			<div class="flex items-center justify-center gap-1.5 sm:gap-4 text-ink-secondary">
-				<button
-					id="shuffle"
-					type="button"
-					aria-label="Toggle shuffle"
-					onclick={shuffle}
-					disabled={inactive}
-					class="hidden sm:flex relative h-8 w-8 items-center justify-center rounded-full transition-colors {inactive
-						? 'opacity-35 cursor-not-allowed'
-						: 'cursor-pointer hover:text-ink'} {player.shuffle ? 'text-brand' : ''}"
-				>
-					<ShuffleOutline class="w-4.5 h-4.5" />
-					{#if player.shuffle}
-						<span class="absolute -bottom-0.5 h-1 w-1 rounded-full bg-brand"></span>
-					{/if}
-				</button>
-
-				<button
-					id="rewind"
-					type="button"
-					aria-label="Restart or previous track"
-					onclick={rewind}
-					disabled={!hasTrackPermissions ||
-						inactive ||
-						isAd ||
-						player.playing.duration === 0 ||
-						player.playing.track?.info.isStream}
-					class="flex h-8 w-8 items-center justify-center rounded-full transition-colors {!hasTrackPermissions ||
-					inactive ||
-					isAd ||
-					player.playing.duration === 0 ||
-					player.playing.track?.info.isStream
-						? 'opacity-35 cursor-not-allowed'
-						: 'cursor-pointer hover:text-ink'}"
-				>
-					<BackwardStepSolid class="w-5 h-5" />
-				</button>
-
-				<button
-					id="pauseplay"
-					type="button"
-					aria-label={!player.paused && !hasTimeout ? 'Pause' : 'Play'}
-					onclick={pausePlayPlayer}
-					disabled={inactive || isAd}
-					class="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-brand hover:bg-brand-hover text-brand-ink shadow-md transition-all {inactive ||
-					isAd
-						? 'opacity-40 cursor-not-allowed'
-						: 'cursor-pointer hover:scale-105 active:scale-95'}"
-				>
-					{#if !player.paused && !hasTimeout}
-						<svg class="w-4.5 h-4.5 sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="currentColor">
-							<rect x="6" y="5" width="4.5" height="14" rx="1.2" />
-							<rect x="13.5" y="5" width="4.5" height="14" rx="1.2" />
-						</svg>
-					{:else}
-						<svg class="w-4.5 h-4.5 sm:w-5 sm:h-5 translate-x-0.5" viewBox="0 0 24 24" fill="currentColor">
-							<path d="M8 5.14v14l11-7-11-7z" />
-						</svg>
-					{/if}
-				</button>
-
-				<button
-					id="skip"
-					type="button"
-					aria-label="Skip track"
-					onclick={skip}
-					disabled={inactive || hasVoteSkipped || isAd}
-					class="relative flex h-8 w-8 items-center justify-center rounded-full transition-colors {inactive ||
-					isAd
-						? 'opacity-35 cursor-not-allowed'
-						: hasVoteSkipped
-							? 'text-brand cursor-not-allowed'
-							: 'cursor-pointer hover:text-ink'}"
-				>
-					<ForwardStepSolid class="w-5 h-5" />
-					{#if skipVoteCount > 0 && skipVoteRequired > 0}
-						<span class="absolute -top-1 -right-2 rounded-full bg-brand px-1.5 text-[9px] font-bold text-brand-ink tabular-nums">
-							{skipVoteCount}/{skipVoteRequired}
-						</span>
-					{/if}
-				</button>
-
-				<button
-					id="loop"
-					type="button"
-					aria-label="Cycle loop mode"
-					onclick={loop}
-					disabled={inactive}
-					class="hidden sm:flex relative h-8 w-8 items-center justify-center rounded-full transition-colors {inactive
-						? 'opacity-35 cursor-not-allowed'
-						: 'cursor-pointer hover:text-ink'} {player.loop > 0 ? 'text-brand' : ''}"
-				>
-					{#if player.loop === 2}
-						<ArrowsRepeatCountOutline class="w-4.5 h-4.5" />
-					{:else}
-						<ArrowsRepeatOutline class="w-4.5 h-4.5" />
-					{/if}
-					{#if player.loop > 0}
-						<span class="absolute -bottom-0.5 h-1 w-1 rounded-full bg-brand"></span>
-					{/if}
-				</button>
-
-				<button
-					id="settings-mobile"
-					type="button"
-					aria-label="Audio settings"
-					aria-expanded={settingsPopoverOpen}
-					onclick={() => (settingsPopoverOpen = !settingsPopoverOpen)}
-					class="md:hidden flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer {settingsPopoverOpen
-						? 'text-brand bg-brand-soft'
-						: 'text-ink-secondary hover:text-ink'}"
-				>
-					<AdjustmentsVerticalOutline class="w-4.5 h-4.5" />
-				</button>
-			</div>
-
-			<!-- Scrubber Row -->
-			<div class="w-full flex items-center gap-1.5 sm:gap-2 text-[11px] font-medium text-ink-muted tabular-nums">
-				<span class="w-9 sm:w-10 text-end shrink-0">
-					{#if player.playing?.track?.info.isStream}
-						<span class="rounded bg-rose-500/20 text-rose-500 dark:text-rose-400 px-1.5 py-0.5 text-[10px] font-bold">
-							LIVE
-						</span>
-					{:else}
-						{msToTimeString(msToTime(player.playing.nothingPlaying ? 0 : position.current), true)}
-					{/if}
-				</span>
-				<div class="flex-1">
-					<RangeSlider
-						class="w-full text-xs slider"
-						range="min"
-						float
-						formatter={positionFormatter}
-						min={0}
-						max={player.playing.nothingPlaying || player.playing.track?.info.isStream
-							? 100
-							: player.playing.duration}
-						value={player.playing.nothingPlaying
-							? 0
-							: player.playing.track?.info.isStream
-								? 100
-								: position.current}
-						disabled={!hasTrackPermissions ||
-							player.playing.duration === 0 ||
-							inactive ||
-							isAd ||
-							player.playing.track?.info.isStream}
-						on:start={positionDragStarted}
-						on:change={positionDragChanged}
-						on:stop={positionDragStopped}
-					/>
-				</div>
-				<span class="w-9 sm:w-10 text-start shrink-0">
-					{#if player.playing?.track?.info?.isStream}
-						-:--
-					{:else}
-						{msToTimeString(
-							msToTime(!player.playing?.nothingPlaying ? player.playing.duration : 0),
-							true
-						)}
-					{/if}
-				</span>
-			</div>
-		</div>
-
-		<!-- Right: Lyrics, Dock Toggle, Settings, Volume (Desktop MD+) -->
-		<div class="hidden md:flex items-center justify-end gap-1.5 w-[30%] text-ink-secondary">
-			<button
-				id="dock-lyrics-btn"
-				type="button"
-				aria-label="Toggle lyrics view"
-				onclick={() => (activeStageTab = activeStageTab === 'lyrics' ? 'queue' : 'lyrics')}
-				class="relative flex h-8 w-8 items-center justify-center rounded-full hover:text-ink transition-colors cursor-pointer {activeStageTab ===
-				'lyrics'
-					? 'text-brand'
-					: ''}"
-			>
-				<ListMusicOutline class="w-4.5 h-4.5" />
-				{#if activeStageTab === 'lyrics'}
-					<span class="absolute -bottom-0.5 h-1 w-1 rounded-full bg-brand"></span>
-				{/if}
-			</button>
-
-			<button
-				id="toggle-right-panel"
-				type="button"
-				aria-label="Toggle Now Playing side panel"
-				onclick={() => (rightPanelOpen = !rightPanelOpen)}
-				class="hidden xl:flex relative h-8 w-8 items-center justify-center rounded-full hover:text-ink transition-colors cursor-pointer {rightPanelOpen
-					? 'text-brand'
-					: ''}"
-			>
-				<svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-					<rect x="3" y="4" width="18" height="16" rx="2" />
-					<path d="M15 4v16" />
-				</svg>
-				{#if rightPanelOpen}
-					<span class="absolute -bottom-0.5 h-1 w-1 rounded-full bg-brand"></span>
-				{/if}
-			</button>
-
-			<button
-				id="settings"
-				type="button"
-				aria-label="Audio filters and server settings"
-				aria-expanded={settingsPopoverOpen}
-				onclick={() => (settingsPopoverOpen = !settingsPopoverOpen)}
-				class="flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer {settingsPopoverOpen
-					? 'text-brand bg-brand-soft'
-					: 'hover:text-ink'}"
-			>
-				<AdjustmentsVerticalOutline class="w-4.5 h-4.5" />
-			</button>
-
-			{@render volumeControl(false)}
-		</div>
-	</footer>
+	<!-- Bottom Persistent Spotify-style Player Dock (Desktop + Mobile Mini-Player + Expandable Mobile Sheet) -->
+	<PlayerDock
+		{player}
+		guildId={guild.id ?? ''}
+		guildName={guild.name ?? ''}
+		bind:positionCurrent={position.current}
+		bind:positionDragging={position.dragging}
+		bind:currentVolume
+		{heroTintHex}
+		{loading}
+		{inactive}
+		{inactiveLessTimeouts}
+		{inVoiceChannel}
+		{isAd}
+		{hasTrackPermissions}
+		{hasVoteSkipped}
+		{skipVoteCount}
+		{skipVoteRequired}
+		{hasDisconnectCapability}
+		showGuildPageControls={true}
+		{activeStageTab}
+		{rightPanelOpen}
+		{rightPanelMode}
+		settingsOpen={settingsPopoverOpen}
+		idleTitle={idleDockTitle}
+		idleSubtitle={idleDockSubtitle}
+		onPlayPause={pausePlayPlayer}
+		onSkip={skip}
+		onPrevious={rewind}
+		onShuffle={shuffle}
+		onLoop={loop}
+		onMute={mute}
+		onPositionStart={positionDragStarted}
+		onPositionChange={positionDragChanged}
+		onPositionStop={positionDragStopped}
+		onVolumeChange={volumeDragChanged}
+		onVolumeStop={volumeDragStopped}
+		onToggleLyrics={() => (activeStageTab = activeStageTab === 'lyrics' ? 'queue' : 'lyrics')}
+		onToggleRightPanel={() => (rightPanelOpen = !rightPanelOpen)}
+		onToggleSettings={() => (settingsPopoverOpen = !settingsPopoverOpen)}
+		onDisconnect={disconnectSession}
+	/>
 </div>
-
-<!-- Multi-Instance Switcher Dropdown -->
-{#if hasMultipleInstances}
-	<Dropdown
-		bind:isOpen={instanceDropdownOpen}
-		simple
-		offset={10}
-		triggeredBy="#instance-switcher"
-		class="!dropdown-override min-w-64 max-w-80"
-	>
-		<DropdownHeader class="py-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-			Instances ({instances.length})
-		</DropdownHeader>
-		<DropdownGroup class="!dropdown-group-override">
-			{#each instances as inst (inst.instanceId)}
-				<DropdownItem
-					onclick={() => switchInstance(inst.instanceId)}
-					class="!dropdown-item-override flex flex-row items-center gap-2.5 py-2"
-				>
-					<span
-						class="w-2.5 h-2.5 rounded-full shrink-0 {!inst.idle
-							? 'bg-live'
-							: inst.channelName
-								? 'bg-amber-400'
-								: 'bg-ink-muted'}"
-					></span>
-					<div class="flex flex-col min-w-0 flex-1 text-start">
-						<div class="flex flex-row items-center gap-1.5">
-							<span class="font-semibold text-sm truncate text-ink">
-								{getInstanceLabel(inst)}
-							</span>
-							{#if inst.role === 'main'}
-								<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-highlight text-ink-secondary shrink-0">
-									Main
-								</span>
-							{/if}
-						</div>
-						<span class="text-xs text-ink-secondary truncate">
-							{#if !inst.idle && inst.track}
-								{inst.channelName ? `#${inst.channelName} · ` : ''}{inst.track}
-							{:else if inst.channelName}
-								#{inst.channelName} · Idle
-							{:else}
-								Idle
-							{/if}
-						</span>
-					</div>
-					{#if inst.instanceId === selectedInstanceId}
-						<CheckOutline class="w-4 h-4 shrink-0 text-brand" />
-					{/if}
-				</DropdownItem>
-			{/each}
-		</DropdownGroup>
-	</Dropdown>
-{/if}
-
-<!-- Clear Queue Dropdown -->
-{#if hasClearCapability}
-	<Dropdown simple offset={8} triggeredBy="#clear-queue-trigger" class="!dropdown-override min-w-48">
-		<DropdownHeader class="py-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-			Clear Queue
-		</DropdownHeader>
-		<DropdownGroup class="!dropdown-group-override">
-			{#if hasOwnQueuedTracks}
-				<DropdownItem
-					onclick={() => clearQueueAction('mine')}
-					class="!dropdown-item-override text-xs font-medium py-2"
-				>
-					Clear my tracks
-				</DropdownItem>
-			{/if}
-			{#if canClearAllQueue}
-				<DropdownItem
-					onclick={() => clearQueueAction('all')}
-					class="!dropdown-item-override text-xs font-semibold py-2 !text-rose-500 dark:!text-rose-400"
-				>
-					Clear entire queue
-				</DropdownItem>
-			{/if}
-		</DropdownGroup>
-	</Dropdown>
-{/if}
-
-<!-- Requester Filter Dropdown -->
-<Dropdown simple offset={8} triggeredBy="#filter" class="!dropdown-override min-w-56">
-	<DropdownHeader class="py-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-		Filter by requester
-	</DropdownHeader>
-	<DropdownGroup class="!dropdown-group-override">
-		{#each uniqueRequesterTracks.toSorted(
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			(a: any, b: any) => (a.requesterTag ?? '').localeCompare(b.requesterTag ?? '')
-		) as track (track.requesterId)}
-			<DropdownItem class="!dropdown-item-override flex flex-row items-center gap-2 py-2">
-				<Checkbox
-					checked={queueSearchFilterIds.includes(track.requesterId)}
-					value={track.requesterId}
-					class="!checkbox-override focus:ring-0"
-					onchange={queueSearchFilterUpdated}
-				/>
-				<span class="font-medium text-sm text-ink truncate">
-					{track.requesterTag ?? 'Unknown'}
-				</span>
-			</DropdownItem>
-		{/each}
-		{#if uniqueRequesterTracks.length === 0}
-			<DropdownItem class="!dropdown-item-override text-xs text-ink-muted pointer-events-none">
-				The queue is empty.
-			</DropdownItem>
-		{/if}
-	</DropdownGroup>
-</Dropdown>
 
 <!-- Filters & Server Settings Sheet (Desktop & Mobile) -->
 {#if settingsPopoverOpen}
@@ -2398,9 +2260,7 @@
 				aria-label="Close settings"
 				class="flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-highlight transition-colors cursor-pointer"
 			>
-				<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-					<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-				</svg>
+				<Icon name="dismiss" size={16} />
 			</button>
 		</div>
 
@@ -2416,7 +2276,7 @@
 						? 'border-brand bg-brand-soft text-brand cursor-pointer'
 						: 'border-subtle bg-elevated text-ink cursor-pointer'}"
 			>
-				<ShuffleOutline class="w-4 h-4" />
+				<Icon name="arrow-shuffle" size={16} />
 				<span>Shuffle</span>
 			</button>
 			<button
@@ -2430,13 +2290,13 @@
 						: 'border-subtle bg-elevated text-ink cursor-pointer'}"
 			>
 				{#if player.loop === 2}
-					<ArrowsRepeatCountOutline class="w-4 h-4" />
+					<Icon name="arrow-repeat-1" size={16} />
 					<span>Loop Track</span>
 				{:else if player.loop === 1}
-					<ArrowsRepeatOutline class="w-4 h-4" />
+					<Icon name="arrow-repeat-all" size={16} />
 					<span>Loop Queue</span>
 				{:else}
-					<ArrowsRepeatOutline class="w-4 h-4" />
+					<Icon name="arrow-repeat-all" size={16} />
 					<span>Loop Off</span>
 				{/if}
 			</button>
@@ -2491,14 +2351,6 @@
 			</div>
 		{/if}
 
-		<!-- Mobile Volume Control -->
-		<div class="md:hidden pt-1 border-t border-subtle">
-			<div class="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-				Volume
-			</div>
-			{@render volumeControl(true)}
-		</div>
-
 		{#if inVoiceChannel && hasDisconnectCapability}
 			<div class="h-px bg-subtle"></div>
 			<button
@@ -2509,39 +2361,9 @@
 				}}
 				class="w-full flex items-center justify-center gap-2 rounded-xl border border-subtle bg-elevated hover:bg-rose-500/15 hover:border-rose-500/30 text-rose-500 dark:text-rose-400 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
 			>
+				<Icon name="plug-disconnected" size={16} />
 				<span>Disconnect from voice</span>
 			</button>
 		{/if}
 	</div>
 {/if}
-
-<!-- Tooltips -->
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#shuffle">
-	{player.shuffle ? 'Shuffle enabled' : 'Shuffle'}
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#rewind">
-	{Date.now() - lastRewindClick < 2000 && position.current < 3000
-		? 'Previous track'
-		: 'Restart track'}
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#pauseplay">
-	{!player.paused && !hasTimeout ? 'Pause (Space)' : 'Play (Space)'}
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#loop">
-	{player.loop === 2 ? 'Looping track' : player.loop === 1 ? 'Looping queue' : 'Loop'}
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#skip">
-	{hasVoteSkipped ? 'Voted to skip' : 'Skip'}
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#dock-lyrics-btn">
-	Lyrics
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#toggle-right-panel">
-	Now Playing view
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#settings">
-	Filters &amp; Settings
-</Tooltip>
-<Tooltip class="!tooltip-override" arrow={false} triggeredBy="#mute">
-	{(currentVolume !== -1 ? currentVolume : volume) === 0 ? 'Unmute' : 'Mute'}
-</Tooltip>

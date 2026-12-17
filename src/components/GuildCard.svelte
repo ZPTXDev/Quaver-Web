@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { env } from '$env/dynamic/public';
-	import { AudioLines } from '$components/icons';
+	import { Icon } from '$components';
 	import { getGuildBannerURL, getGuildIconURL, getInitials, type WebGuild } from '$lib/util';
 
 	const DISCORD_BASE_URL = `https://discord.com/api/oauth2/authorize?client_id=${env.PUBLIC_DISCORD_CLIENT_ID}&redirect_uri=${location.origin}&response_type=code&scope=applications.commands%20bot&permissions=3459072`;
@@ -110,7 +110,7 @@
 			</div>
 			{#if guild.track}
 				<div class="mt-1 flex items-center gap-1.5 text-xs text-ink-secondary">
-					<AudioLines size={13} class="text-brand shrink-0" />
+					<Icon name="waveform" size={13} class="text-brand shrink-0" />
 					<span class="truncate">{guild.track}</span>
 				</div>
 			{/if}
@@ -119,9 +119,7 @@
 		<span
 			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-brand-ink shadow-lg opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200"
 		>
-			<svg class="w-4.5 h-4.5 translate-x-0.5" viewBox="0 0 24 24" fill="currentColor">
-				<path d="M8 5.14v14l11-7-11-7z" />
-			</svg>
+			<Icon name="play" variant="solid" size={18} />
 		</span>
 	</a>
 {:else}
@@ -181,9 +179,7 @@
 			{:else}
 				<div class="flex flex-col items-center justify-center gap-2 text-ink-secondary group-hover:text-brand transition-colors">
 					<span class="flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-strong group-hover:border-brand">
-						<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path stroke-linecap="round" d="M12 5v14M5 12h14" />
-						</svg>
+						<Icon name="add" size={22} />
 					</span>
 				</div>
 			{/if}
@@ -192,9 +188,7 @@
 				<span
 					class="absolute bottom-2.5 right-2.5 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-brand text-brand-ink shadow-xl opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200"
 				>
-					<svg class="w-5 h-5 translate-x-0.5" viewBox="0 0 24 24" fill="currentColor">
-						<path d="M8 5.14v14l11-7-11-7z" />
-					</svg>
+					<Icon name="play" variant="solid" size={19} />
 				</span>
 			{/if}
 		</div>
@@ -205,7 +199,7 @@
 			</span>
 			{#if guild?.track}
 				<span class="flex items-center gap-1.5 text-xs text-ink-secondary">
-					<AudioLines size={12} class="text-brand shrink-0" />
+					<Icon name="waveform" size={12} class="text-brand shrink-0" />
 					<span class="truncate">{guild.track}</span>
 				</span>
 			{:else if guild && !guild.botInGuild}

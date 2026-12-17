@@ -3,6 +3,7 @@ import {
 	checkQuaverCompatibility,
 	compareSemver,
 	FULL_CAPABILITIES,
+	isVersionCompatibleForLogin,
 	MIN_SUPPORTED_QUAVER_VERSION,
 	parseSemver,
 	RECOMMENDED_QUAVER_VERSION
@@ -64,14 +65,17 @@ describe('Quaver semantic version parsing and compatibility checks', () => {
 		expect(criticalOld.status).toBe('outdated-critical');
 		expect(criticalOld.dismissible).toBe(false);
 		expect(criticalOld.message).toContain(MIN_SUPPORTED_QUAVER_VERSION);
+		expect(isVersionCompatibleForLogin(criticalOld)).toBe(false);
 
 		const criticalNext = checkQuaverCompatibility('8.0.0-next.15');
 		expect(criticalNext.status).toBe('outdated-critical');
+		expect(isVersionCompatibleForLogin(criticalNext)).toBe(false);
 
 		const partial = checkQuaverCompatibility('8.0.0-next.52');
 		expect(partial.status).toBe('outdated-partial');
 		expect(partial.dismissible).toBe(true);
 		expect(partial.message).toContain(RECOMMENDED_QUAVER_VERSION);
+		expect(isVersionCompatibleForLogin(partial)).toBe(true);
 
 		// Local dev build on 8.0.0-next.149 that advertises full capabilities is fully compatible
 		const localDevWithCaps = checkQuaverCompatibility(
@@ -79,6 +83,7 @@ describe('Quaver semantic version parsing and compatibility checks', () => {
 			FULL_CAPABILITIES
 		);
 		expect(localDevWithCaps.status).toBe('compatible');
+		expect(isVersionCompatibleForLogin(localDevWithCaps)).toBe(true);
 
 		expect(checkQuaverCompatibility('8.0.0-next.150').status).toBe('compatible');
 		expect(checkQuaverCompatibility('8.0.0-staging.1').status).toBe('compatible');
@@ -88,7 +93,9 @@ describe('Quaver semantic version parsing and compatibility checks', () => {
 		const newerMajor = checkQuaverCompatibility('9.0.0-next.1');
 		expect(newerMajor.status).toBe('newer-major');
 		expect(newerMajor.dismissible).toBe(true);
+		expect(isVersionCompatibleForLogin(newerMajor)).toBe(false);
 
+		expect(isVersionCompatibleForLogin(checkQuaverCompatibility('custom-build'))).toBe(true);
 		expect(checkQuaverCompatibility('custom-build').status).toBe('unknown');
 		expect(checkQuaverCompatibility(null).status).toBe('unknown');
 	});

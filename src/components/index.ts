@@ -1,6 +1,8 @@
 export { default as GuildCard } from './GuildCard.svelte';
 export { default as GuildSelector } from './GuildSelector.svelte';
+export { default as Icon } from './Icon.svelte';
 export { default as Navbar } from './Navbar.svelte';
+export { default as PlayerDock } from './PlayerDock.svelte';
 export { default as ServerSidebar } from './ServerSidebar.svelte';
 export { default as ThemePicker } from './ThemePicker.svelte';
 export { default as TrackCard } from './TrackCard.svelte';

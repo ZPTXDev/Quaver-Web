@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { env } from '$env/dynamic/public';
-	import { AudioLines } from '$components/icons';
+	import { Icon } from '$components';
 	import { getGuildIconURL, getInitials, lazy, type WebGuild } from '$lib/util';
 
 	const DISCORD_BASE_URL = `https://discord.com/api/oauth2/authorize?client_id=${env.PUBLIC_DISCORD_CLIENT_ID}&redirect_uri=${location.origin}&response_type=code&scope=applications.commands%20bot&permissions=3459072`;
@@ -43,9 +43,7 @@
 			aria-label={collapsed ? 'Expand server library' : 'Collapse server library'}
 			class="flex items-center gap-2.5 text-ink-secondary hover:text-ink transition-colors cursor-pointer min-w-0"
 		>
-			<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h16" />
-			</svg>
+			<Icon name="panel-left" size={18} />
 			{#if !collapsed}
 				<span class="font-display text-sm font-bold tracking-tight truncate">Your Servers</span>
 			{/if}
@@ -59,10 +57,7 @@
 				aria-label="Quick switch server"
 				class="flex h-7 w-7 items-center justify-center rounded-full text-ink-muted hover:text-ink hover:bg-highlight transition-colors cursor-pointer shrink-0"
 			>
-				<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-					<circle cx="11" cy="11" r="7" />
-					<path stroke-linecap="round" d="M20 20l-3.5-3.5" />
-				</svg>
+				<Icon name="search" size={15} />
 			</button>
 		{/if}
 	</div>
@@ -116,7 +111,7 @@
 						</div>
 						<div class="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-muted truncate">
 							{#if !item.idle && item.track}
-								<AudioLines size={11} class="text-brand shrink-0" />
+								<Icon name="waveform" size={12} class="text-brand shrink-0" />
 								<span class="truncate text-ink-secondary">{item.track}</span>
 							{:else}
 								<span>Idle</span>
@@ -139,9 +134,7 @@
 				? 'justify-center p-2.5'
 				: 'gap-2.5 px-3 py-2'} rounded-xl text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-elevated transition-colors"
 		>
-			<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-				<path stroke-linecap="round" d="M12 5v14M5 12h14" />
-			</svg>
+			<Icon name="add" size={16} />
 			{#if !collapsed}
 				<span class="truncate">Add to server</span>
 			{/if}

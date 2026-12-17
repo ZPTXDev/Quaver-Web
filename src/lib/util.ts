@@ -61,9 +61,16 @@ export type WebGuild = APIGuild & {
 	track?: string;
 	premium?: boolean;
 	instances?: WebGuildInstance[];
+	userInVoiceWithBot?: boolean;
+	userVoiceInstanceId?: string | null;
 };
 
 export type WebUser = APIUser & { manager?: boolean };
+
+export type ActivityDetailToken =
+	| { type: 'text'; value: string }
+	| { type: 'link'; label: string; href: string }
+	| { type: 'code'; value: string };
 
 export const getInstanceLabel = (instance: WebGuildInstance): string =>
 	instance.botTag.replace(/#0$/, '');
@@ -74,14 +81,51 @@ export const formatTrackDuration = (lengthMs?: number, isStream?: boolean): stri
 	return msToTimeString(msToTime(lengthMs), true);
 };
 
+export const formatSourceName = (sourceName?: string | null): string => {
+	if (!sourceName) return '';
+	const normalized = sourceName.trim().toLowerCase();
+	const names: Record<string, string> = {
+		quavermusic: 'Quaver Music',
+		'quaver-music': 'Quaver Music',
+		deezer: 'Deezer',
+		youtube: 'YouTube',
+		youtubemusic: 'YouTube Music',
+		ytmusic: 'YouTube Music',
+		spotify: 'Spotify',
+		soundcloud: 'SoundCloud',
+		applemusic: 'Apple Music',
+		bandcamp: 'Bandcamp',
+		twitch: 'Twitch',
+		vimeo: 'Vimeo',
+		tidal: 'Tidal',
+		jiosaavn: 'JioSaavn',
+		yandexmusic: 'Yandex Music',
+		flowerytts: 'TTS',
+		http: 'Direct Link',
+		local: 'Local'
+	};
+	if (names[normalized]) return names[normalized];
+	return sourceName
+		.trim()
+		.split(/[\s_-]+/)
+		.filter(Boolean)
+		.map((part) => part[0].toUpperCase() + part.slice(1))
+		.join(' ');
+};
+
 export const formatSessionAction = (action: string): string => {
 	const labels: Record<string, string> = {
 		PLAY: 'Started playing',
+		JOIN: 'Joined voice channel',
 		QUEUE_ADD: 'Added to queue',
 		QUEUE_REMOVE: 'Removed from queue',
 		QUEUE_MOVE: 'Reordered queue',
 		QUEUE_CLEAR: 'Cleared queue',
 		QUEUE_CLEAR_MINE: 'Cleared own tracks',
+		QUEUE_FINISH: 'Queue finished',
+		AUTOPLAY_START: 'Autoplay started',
+		AUTOPLAY_STOP: 'Autoplay stopped',
+		SMARTQUEUE: 'Toggled Smart Queue',
 		SKIP: 'Skipped track',
 		SKIPTO: 'Jumped to track',
 		PREVIOUS: 'Played previous track',
@@ -99,7 +143,35 @@ export const formatSessionAction = (action: string): string => {
 		DISCONNECT: 'Disconnected session',
 		BIND: 'Bound text channel'
 	};
-	return labels[action] ?? action.replace(/_/g, ' ').toLowerCase();
+	if (labels[action]) return labels[action];
+	const formatted = action.replace(/_/g, ' ').trim().toLowerCase();
+	return formatted ? formatted[0].toUpperCase() + formatted.slice(1) : action;
+};
+
+export const parseActivityDetails = (details?: string | null): ActivityDetailToken[] => {
+	if (!details) return [];
+	const tokens: ActivityDetailToken[] = [];
+	const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`/g;
+	let lastIndex = 0;
+	let match: RegExpExecArray | null;
+
+	while ((match = pattern.exec(details)) !== null) {
+		if (match.index > lastIndex) {
+			tokens.push({ type: 'text', value: details.slice(lastIndex, match.index) });
+		}
+		if (match[1] !== undefined && match[2] !== undefined) {
+			tokens.push({ type: 'link', label: match[1], href: match[2] });
+		} else if (match[3] !== undefined) {
+			tokens.push({ type: 'code', value: match[3] });
+		}
+		lastIndex = pattern.lastIndex;
+	}
+
+	if (lastIndex < details.length) {
+		tokens.push({ type: 'text', value: details.slice(lastIndex) });
+	}
+
+	return tokens;
 };
 
 export const getUpdateErrorMessage = (status: string, fallback: string): string => {

@@ -4,19 +4,11 @@
 
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { GuildCard, GuildSelector, Navbar, VersionBanner } from '$components';
-	import { dashboardHeadline, initialWebUserState, nowPlayingHeadline } from '$lib/constants';
-	import { recordServerVersion, state as states } from '$lib/states.svelte';
-	import {
-		fetchGuilds,
-		fetchUser,
-		fetchVersion,
-		hasManageServerPermissions,
-		signout,
-		sortGuilds,
-		type WebGuild,
-		type WebUser
-	} from '$lib/util';
+	import { GuildCard, GuildSelector, Icon, Navbar } from '$components';
+	import { dashboardHeadline, nowPlayingHeadline } from '$lib/constants';
+	import { hydrateSessionAndVoiceDock, sessionState } from '$lib/session.svelte';
+	import { state as states } from '$lib/states.svelte';
+	import { hasManageServerPermissions, signout } from '$lib/util';
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import type { PageData } from './$types';
@@ -27,12 +19,20 @@
 	const NOW_PLAYING_HEADLINE =
 		nowPlayingHeadline[Math.floor(Math.random() * nowPlayingHeadline.length)];
 
-	let guilds: WebGuild[] = $state([]);
-	let user: WebUser = $state(initialWebUserState);
 	let value = $state('');
 	let showAllServers = $state(false);
-	let loading = $state(true);
+	let loading = $state(!sessionState.guildsLoaded);
 	let gsOpen = $state(false);
+
+	let user = $derived(sessionState.user);
+	let guilds = $derived(sessionState.guilds);
+	let showGlobalDockPadding = $derived(
+		Boolean(
+			sessionState.activeGuildId &&
+				sessionState.activeUserInVoice &&
+				sessionState.activePlayer?.connected
+		)
+	);
 
 	let activeGuilds = $derived(
 		guilds.filter(
@@ -70,36 +70,30 @@
 			}
 		};
 
-		document.addEventListener('keydown', handleKeydown);
-
-		(async () => {
+		const refreshDashboard = async () => {
 			if (!states.socket.connected) return goto('/');
 			try {
-				const [userRes, versionRes] = await Promise.all([
-					fetchUser(states.socket, data.token as string),
-					states.serverCapabilities.length > 0
-						? Promise.resolve(null)
-						: fetchVersion(states.socket, 800)
-				]);
-				user = userRes.user;
-				if (versionRes?.status === 'success') {
-					recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
-				} else {
-					recordServerVersion(userRes.version);
-				}
-				states.manualLoading = false;
-				const guildsRes = await fetchGuilds(states.socket, data.token as string);
-				recordServerVersion(guildsRes.version);
-				guilds = (guildsRes.guilds ?? []).toSorted(sortGuilds);
+				await hydrateSessionAndVoiceDock(data.token as string);
 				loading = false;
 			} catch {
 				await signout();
 				return goto('/');
 			}
-		})();
+		};
+
+		const handleFocus = () => {
+			if (states.socket.connected) {
+				void hydrateSessionAndVoiceDock(data.token as string);
+			}
+		};
+
+		document.addEventListener('keydown', handleKeydown);
+		window.addEventListener('focus', handleFocus);
+		void refreshDashboard();
 
 		return () => {
 			document.removeEventListener('keydown', handleKeydown);
+			window.removeEventListener('focus', handleFocus);
 		};
 	});
 </script>
@@ -107,10 +101,7 @@
 {#snippet search(mobile = false)}
 	<div class="relative w-full group {mobile ? '' : 'max-md:hidden'}">
 		<div class="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3.5">
-			<svg class="w-4 h-4 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-				<circle cx="11" cy="11" r="7" />
-				<path stroke-linecap="round" d="M20 20l-3.5-3.5" />
-			</svg>
+			<Icon name="search" size={16} class="text-ink-muted" />
 		</div>
 		<input
 			id={mobile ? 'search-mobile' : 'search'}
@@ -127,9 +118,7 @@
 					aria-label="Clear search"
 					class="p-1 text-ink-muted hover:text-ink cursor-pointer"
 				>
-					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<path stroke-linecap="round" d="M18 6L6 18M6 6l12 12" />
-					</svg>
+					<Icon name="dismiss" size={15} />
 				</button>
 			{:else}
 				<span class="pointer-events-none opacity-80 group-focus-within:opacity-0 transition-opacity flex items-center gap-0.5">
@@ -143,9 +132,8 @@
 
 <GuildSelector {guilds} bind:open={gsOpen} />
 
-<div class="min-h-dvh flex flex-col bg-canvas">
+<div class="min-h-dvh flex flex-col bg-canvas {showGlobalDockPadding ? 'pb-24' : ''}">
 	<Navbar {user} centerSnippet={search} />
-	<VersionBanner class="px-2 sm:px-3 pb-2 shrink-0" />
 
 	<main class="flex-1 px-2 sm:px-3 pb-3 flex flex-col">
 		<div class="relative flex-1 surface-panel overflow-hidden flex flex-col">
@@ -203,7 +191,7 @@
 					{@render search(true)}
 				</div>
 
-				<!-- Active Now Playing Section (Spotify Quick-Access Tiles) -->
+				<!-- Active Now Playing Section -->
 				{#if activeGuilds.length > 0}
 					<section class="flex flex-col gap-3.5">
 						<div class="flex items-center justify-between">

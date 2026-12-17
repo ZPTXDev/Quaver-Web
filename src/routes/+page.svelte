@@ -6,12 +6,12 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { env } from '$env/dynamic/public';
-	import { ThemePicker, VersionBanner } from '$components';
+	import { Icon } from '$components';
 	import { Logo } from '$components/icons';
 	import { DiscordLogo } from '$images';
 	import { recordServerVersion, state as states } from '$lib/states.svelte';
 	import { fetchVersion } from '$lib/util';
-	import { parseSemver } from '$lib/version';
+	import { checkQuaverCompatibility, isVersionCompatibleForLogin } from '$lib/version';
 	import { Spinner } from 'flowbite-svelte';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
@@ -21,23 +21,32 @@
 	let guildId = page.url.searchParams.get('guild_id');
 	let authURL = $state('');
 	let connected = $state(false);
+	let versionChecked = $state(false);
 	states.manualLoading = false;
 
-	let serverVersionLabel = $derived.by(() => {
-		if (!states.serverVersion) return null;
-		const parsed = parseSemver(states.serverVersion);
-		return parsed ? `v${parsed.core}` : states.serverVersion;
-	});
+	let compatibility = $derived(
+		states.serverVersion
+			? checkQuaverCompatibility(states.serverVersion, states.serverCapabilities)
+			: null
+	);
+	let loginBlocked = $derived(!isVersionCompatibleForLogin(compatibility));
 
 	async function probeServerVersion() {
 		const versionRes = await fetchVersion(states.socket);
 		if (versionRes?.status === 'success') {
 			recordServerVersion(versionRes.version, versionRes.capabilities, versionRes.official);
 		}
+		versionChecked = true;
 	}
 
 	async function connectHandler() {
-		void probeServerVersion();
+		await probeServerVersion();
+		const currentCompat = states.serverVersion
+			? checkQuaverCompatibility(states.serverVersion, states.serverCapabilities)
+			: null;
+		if (!isVersionCompatibleForLogin(currentCompat)) {
+			return true;
+		}
 		if (data.token) {
 			if (guildId) {
 				return goto(`/guild/${guildId}`);
@@ -85,9 +94,8 @@
 			await connectHandler();
 		} else {
 			states.socket.once('connect', async () => {
-				const res = await connectHandler();
-				if (!res) return;
 				connected = true;
+				await connectHandler();
 			});
 		}
 	});
@@ -100,12 +108,7 @@
 		style="background: radial-gradient(60% 60% at 50% 25%, var(--brand-glow) 0%, transparent 72%);"
 	></div>
 
-	<header class="relative z-20 flex items-center justify-end p-4 sm:p-6">
-		<ThemePicker />
-	</header>
-
-	<section class="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-12">
-		<VersionBanner class="w-full max-w-md mb-4" />
+	<section class="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-12">
 		<div
 			class="w-full max-w-md rounded-3xl border border-subtle bg-base p-8 sm:p-10 shadow-2xl"
 		>
@@ -126,7 +129,24 @@
 				</p>
 
 				<div class="mt-8 w-full">
-					{#if !code && connected}
+					{#if loginBlocked && compatibility}
+						<div
+							role="alert"
+							class="rounded-2xl border border-rose-500/35 bg-rose-500/12 p-4 text-left text-rose-700 dark:text-rose-200"
+						>
+							<div class="flex items-start gap-2.5">
+								<Icon name="warning" size={18} class="text-rose-500 dark:text-rose-400 mt-0.5 shrink-0" />
+								<div class="min-w-0">
+									<div class="text-sm font-semibold">
+										Sign in unavailable — Incompatible Quaver version
+									</div>
+									<p class="mt-1 text-xs leading-relaxed opacity-90">
+										{compatibility.message}
+									</p>
+								</div>
+							</div>
+						</div>
+					{:else if !code && connected && versionChecked}
 						<a
 							id="discord-signin-btn"
 							href={authURL}
@@ -143,21 +163,9 @@
 							class="flex w-full items-center justify-center gap-2.5 rounded-full bg-elevated border border-subtle px-6 py-3.5 text-sm font-semibold text-ink-secondary cursor-not-allowed"
 						>
 							<Spinner size="4" class="!fill-brand !text-ink-muted" />
-							<span>{code ? 'Confirming your identity...' : 'Connecting to Quaver...'}</span>
+							<span>{code ? 'Confirming your identity...' : 'Connecting...'}</span>
 						</button>
 					{/if}
-				</div>
-
-				<div class="mt-6 flex items-center gap-2 text-xs text-ink-muted">
-					<span
-						class="h-2 w-2 rounded-full {connected ? 'bg-live' : 'bg-amber-400 animate-pulse'}"
-					></span>
-					<span>
-						{connected ? 'Connected to Quaver' : 'Establishing live connection'}
-						{#if connected && serverVersionLabel}
-							<span class="text-ink-secondary"> · {serverVersionLabel}</span>
-						{/if}
-					</span>
 				</div>
 			</div>
 		</div>
