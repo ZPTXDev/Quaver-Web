@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="quaver" class="dark">
 	<head>
 		<meta charset="utf-8" />
 		<link rel="icon" type="image/png" href="%sveltekit.assets%/favicon-96x96.png" sizes="96x96" />
@@ -7,11 +7,33 @@
 		<link rel="shortcut icon" href="%sveltekit.assets%/favicon.ico" />
 		<link rel="apple-touch-icon" sizes="180x180" href="%sveltekit.assets%/apple-touch-icon.png" />
 		<meta name="apple-mobile-web-app-title" content="Quaver" />
+		<meta name="description" content="Quaver Web Dashboard — control playback, manage queues, browse synced lyrics, and switch servers in real time." />
 		<link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
-		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<script>
+			(() => {
+				try {
+					const validThemes = ['quaver', 'emerald', 'ocean', 'sunset', 'rose', 'monochrome'];
+					const storedTheme = localStorage.getItem('quaver-theme');
+					const theme = validThemes.includes(storedTheme) ? storedTheme : 'quaver';
+					const storedMode = localStorage.getItem('quaver-color-mode') || localStorage.getItem('color-theme') || 'dark';
+					const isDark =
+						storedMode === 'dark' ||
+						(storedMode === 'system' &&
+							window.matchMedia &&
+							window.matchMedia('(prefers-color-scheme: dark)').matches);
+					const root = document.documentElement;
+					root.dataset.theme = theme;
+					root.classList.toggle('dark', isDark);
+					root.style.colorScheme = isDark ? 'dark' : 'light';
+				} catch {
+					// Ignore storage access errors in restricted contexts
+				}
+			})();
+		</script>
 		%sveltekit.head%
 	</head>
-	<body data-sveltekit-preload-data="hover" class="bg-background-100 dark:bg-background-dark-100">
+	<body data-sveltekit-preload-data="hover" class="bg-canvas text-ink antialiased selection:bg-brand/30 selection:text-ink">
 		<div style="display: contents">%sveltekit.body%</div>
 	</body>
 </html>
