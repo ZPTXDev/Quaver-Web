@@ -2,17 +2,43 @@
 	import { ArrowUpRightFromSquareOutline, CloseOutline, DotsHorizontalOutline } from 'flowbite-svelte-icons';
 	import { AudioLines } from '$components/icons';
 	import { Avatar, Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from 'flowbite-svelte';
-	import { getInitials, preload, lazy } from '$lib/util';
+	import { errorToast, getInitials, getUpdateErrorMessage, preload, lazy } from '$lib/util';
 	import { state as states } from '$lib/states.svelte';
 	import { env } from '$env/dynamic/public';
 
-	let { track, position, guildId, userId, hasManageServerPermissions } = $props();
+	let {
+		track,
+		position,
+		guildId,
+		userId,
+		hasManageServerPermissions,
+		instanceId = undefined,
+		botUserIds = []
+	}: {
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		track: any;
+		position: number;
+		guildId: string;
+		userId: string;
+		hasManageServerPermissions: boolean;
+		instanceId?: string;
+		botUserIds?: string[];
+	} = $props();
 	let isOpen = $state(false);
-	let isAutoplay = $derived(track.requesterId === env.PUBLIC_DISCORD_CLIENT_ID && !track.isAd);
+	let isAutoplay = $derived(
+		((botUserIds.length > 0 && botUserIds.includes(track.requesterId)) ||
+			track.requesterId === env.PUBLIC_DISCORD_CLIENT_ID) &&
+			!track.isAd
+	);
 
 	function remove() {
 		if (!hasManageServerPermissions && track.requesterId !== userId) return;
-		states.socket.emit('update', [guildId, { type: 'remove', value: position - 1 }], () => {
+		const args: unknown[] = [guildId, { type: 'remove', value: position - 1 }];
+		if (instanceId) args.push(instanceId);
+		states.socket.emit('update', args, (response?: { status: string }) => {
+			if (response && response.status !== 'success') {
+				errorToast(getUpdateErrorMessage(response.status, 'Failed to remove the track.'));
+			}
 			isOpen = false;
 		});
 	}

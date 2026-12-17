@@ -10,6 +10,8 @@
 		friendlyTimeString,
 		getGuildIconURL,
 		getInitials,
+		getInstanceLabel,
+		getUpdateErrorMessage,
 		hasManageServerPermissions as hasManageServerPermissionsUtil,
 		infoToast,
 		join,
@@ -20,6 +22,7 @@
 		signout,
 		successToast,
 		type WebGuild,
+		type WebGuildInstance,
 		type WebUser
 	} from '$lib/util';
 	import { featureMap, initialWebUserState, toastOptions } from '$lib/constants';
@@ -44,6 +47,8 @@
 		ArrowsRepeatOutline,
 		ArrowsRepeatCountOutline,
 		BackwardStepSolid,
+		CheckOutline,
+		ChevronDownOutline,
 		CloseOutline,
 		ForwardStepSolid,
 		FilterOutline,
@@ -110,7 +115,18 @@
 	});
 	let loading = $state(true);
 	let gsOpen = $state(false);
+	let instances: WebGuildInstance[] = $state([]);
+	let selectedInstanceId: string | undefined = $state(undefined);
+	let switchingInstance = $state(false);
+	let instanceDropdownOpen = $state(false);
 
+	let hasMultipleInstances = $derived(instances.length > 1);
+	let selectedInstance = $derived(
+		instances.find((inst) => inst.instanceId === selectedInstanceId) ?? instances[0]
+	);
+	let instanceBotIds = $derived(
+		instances.map((inst) => inst.botUserId).filter((id): id is string => Boolean(id))
+	);
 	let inactiveLessTimeouts = $derived(!player.connected || player.playing?.nothingPlaying);
 	let hasTimeout = $derived(player.timeout || player.pauseTimeout);
 	let inactive = $derived(inactiveLessTimeouts || hasTimeout);
@@ -273,6 +289,14 @@
 		}
 		lyrics.color.text = `color: ${blackContrast - 106 > whiteContrast - -108 ? 'black' : 'white'}`;
 	}
+	function emitUpdate(
+		payload: { type: string; value?: unknown },
+		callback: (response: { status: string; instanceId?: string }) => void
+	) {
+		const args: unknown[] = [guild.id, payload];
+		if (selectedInstanceId) args.push(selectedInstanceId);
+		states.socket.emit('update', args, callback);
+	}
 	function addTrack(event: SubmitEvent) {
 		if (
 			!(event.target instanceof HTMLFormElement) ||
@@ -282,61 +306,52 @@
 		const value = event.target[0].value;
 		if (addTrackLoading || !value) return;
 		addTrackLoading = true;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'add', value }],
-			(response: { status: string }) => {
-				if (response.status === 'success') {
-					addTrackValue = '';
-					successToast('Track added to the queue successfully.');
-				} else {
-					switch (response.status) {
-						case 'error-no-results':
-							errorToast('No results found for the provided query.');
-							break;
-						default:
-							errorToast('An error occurred while adding the track.');
-							break;
-					}
+		emitUpdate({ type: 'add', value }, async (response) => {
+			if (response.status === 'success') {
+				addTrackValue = '';
+				if (response.instanceId && response.instanceId !== selectedInstanceId) {
+					await switchInstance(response.instanceId);
 				}
-				addTrackLoading = false;
+				successToast('Track added to the queue successfully.');
+			} else {
+				errorToast(
+					getUpdateErrorMessage(response.status, 'An error occurred while adding the track.')
+				);
 			}
-		);
+			addTrackLoading = false;
+		});
 	}
 	function pausePlayPlayer() {
 		if (inactive || isAd) return;
 		player.paused = !player.paused;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'paused', value: player.paused }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					player.paused = !player.paused; // revert the pause state
-					if (response.status === 'error-ad-playing') {
-						errorToast(
-							`Cannot ${player.paused ? 'resume' : 'pause'} the player while an ad is playing.`
-						);
-					} else {
-						errorToast(`Failed to ${player.paused ? 'pause' : 'resume'} the player.`);
-					}
-					return;
+		emitUpdate({ type: 'paused', value: player.paused }, (response) => {
+			if (response.status !== 'success') {
+				player.paused = !player.paused; // revert the pause state
+				if (response.status === 'error-ad-playing') {
+					errorToast(
+						`Cannot ${player.paused ? 'resume' : 'pause'} the player while an ad is playing.`
+					);
+				} else {
+					errorToast(
+						getUpdateErrorMessage(
+							response.status,
+							`Failed to ${player.paused ? 'pause' : 'resume'} the player.`
+						)
+					);
 				}
+				return;
 			}
-		);
+		});
 	}
 	function shuffle() {
 		if (inactive) return;
 		player.shuffle = !player.shuffle;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'shuffle', value: player.shuffle }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					player.shuffle = !player.shuffle; // revert the shuffle state
-					errorToast('Failed to shuffle the queue.');
-				}
+		emitUpdate({ type: 'shuffle', value: player.shuffle }, (response) => {
+			if (response.status !== 'success') {
+				player.shuffle = !player.shuffle; // revert the shuffle state
+				errorToast(getUpdateErrorMessage(response.status, 'Failed to shuffle the queue.'));
 			}
-		);
+		});
 	}
 	function seekTo(ms: number) {
 		if (
@@ -352,24 +367,20 @@
 		position.dragging = true;
 		position.current = ms;
 		if (player.connected && !player.playing?.nothingPlaying) {
-			states.socket.emit(
-				'update',
-				[guild.id, { type: 'seek', value: ms }],
-				(response: { status: string }) => {
-					if (response.status !== 'success') {
-						position.current = position.lastKnown;
-						position.dragging = false;
-						if (response.status === 'error-ad-playing') {
-							errorToast('Cannot seek while an ad is playing.');
-						} else {
-							errorToast('Failed to rewind the track.');
-						}
-						return;
-					}
-					position.lastKnown = position.current;
+			emitUpdate({ type: 'seek', value: ms }, (response) => {
+				if (response.status !== 'success') {
+					position.current = position.lastKnown;
 					position.dragging = false;
+					if (response.status === 'error-ad-playing') {
+						errorToast('Cannot seek while an ad is playing.');
+					} else {
+						errorToast(getUpdateErrorMessage(response.status, 'Failed to rewind the track.'));
+					}
+					return;
 				}
-			);
+				position.lastKnown = position.current;
+				position.dragging = false;
+			});
 		}
 	}
 	function rewind() {
@@ -390,21 +401,19 @@
 		if (timeSinceLastClick < 2000 && position.current < 3000) {
 			lastRewindClick = 0; // Reset for next cycle
 			if (player.connected && !player.playing?.nothingPlaying) {
-				states.socket.emit(
-					'update',
-					[guild.id, { type: 'previous' }],
-					(response: { status: string }) => {
-						if (response.status !== 'success') {
-							if (response.status === 'error-ad-playing') {
-								errorToast('Cannot go to previous track while an ad is playing.');
-							} else if (response.status === 'error-no-previous-tracks') {
-								errorToast('No previous tracks in history.');
-							} else {
-								errorToast('Failed to go to previous track.');
-							}
+				emitUpdate({ type: 'previous' }, (response) => {
+					if (response.status !== 'success') {
+						if (response.status === 'error-ad-playing') {
+							errorToast('Cannot go to previous track while an ad is playing.');
+						} else if (response.status === 'error-no-previous-tracks') {
+							errorToast('No previous tracks in history.');
+						} else {
+							errorToast(
+								getUpdateErrorMessage(response.status, 'Failed to go to previous track.')
+							);
 						}
 					}
-				);
+				});
 			}
 			return;
 		}
@@ -414,34 +423,30 @@
 		position.dragging = true;
 		position.current = 0;
 		if (player.connected && !player.playing?.nothingPlaying) {
-			states.socket.emit(
-				'update',
-				[guild.id, { type: 'seek', value: 0 }],
-				(response: { status: string }) => {
-					if (response.status !== 'success') {
-						position.current = position.lastKnown;
-						position.dragging = false;
-						if (response.status === 'error-ad-playing') {
-							errorToast('Cannot seek while an ad is playing.');
-						} else {
-							errorToast('Failed to rewind the track.');
-						}
-						return;
-					}
-					position.lastKnown = position.current;
+			emitUpdate({ type: 'seek', value: 0 }, (response) => {
+				if (response.status !== 'success') {
+					position.current = position.lastKnown;
 					position.dragging = false;
+					if (response.status === 'error-ad-playing') {
+						errorToast('Cannot seek while an ad is playing.');
+					} else {
+						errorToast(getUpdateErrorMessage(response.status, 'Failed to rewind the track.'));
+					}
+					return;
 				}
-			);
+				position.lastKnown = position.current;
+				position.dragging = false;
+			});
 		}
 	}
 	function skip() {
 		if (hasVoteSkipped) return;
-		states.socket.emit('update', [guild.id, { type: 'skip' }], (response: { status: string }) => {
+		emitUpdate({ type: 'skip' }, (response) => {
 			if (response.status !== 'success') {
 				if (response.status === 'error-ad-playing') {
 					errorToast('Cannot skip while an ad is playing.');
 				} else {
-					errorToast('Failed to skip the track.');
+					errorToast(getUpdateErrorMessage(response.status, 'Failed to skip the track.'));
 				}
 			}
 		});
@@ -449,19 +454,18 @@
 	function loop() {
 		if (inactive) return;
 		player.loop = (player.loop + 1) % 3;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'loop', value: player.loop }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					player.loop = (player.loop - 1 + 3) % 3; // revert the loop state
-					errorToast(
+		emitUpdate({ type: 'loop', value: player.loop }, (response) => {
+			if (response.status !== 'success') {
+				player.loop = (player.loop - 1 + 3) % 3; // revert the loop state
+				errorToast(
+					getUpdateErrorMessage(
+						response.status,
 						`Failed to ${player.loop === 0 ? 'disable looping' : player.loop === 2 ? 'enable single track loop' : 'enable queue loop'}.`
-					);
-					return;
-				}
+					)
+				);
+				return;
 			}
-		);
+		});
 	}
 	function mute() {
 		if (!inVoiceChannel) return;
@@ -469,69 +473,63 @@
 
 		if (isMuted) {
 			// Use the unmute API to restore previous volume
-			states.socket.emit(
-				'update',
-				[guild.id, { type: 'unmute' }],
-				(response: { status: string }) => {
-					if (response.status !== 'success') {
-						errorToast('Failed to unmute the player.');
-						return;
-					}
+			emitUpdate({ type: 'unmute' }, (response) => {
+				if (response.status !== 'success') {
+					errorToast(getUpdateErrorMessage(response.status, 'Failed to unmute the player.'));
+					return;
 				}
-			);
+			});
 		} else {
 			// Mute by setting volume to 0
 			currentVolume = 0;
-			states.socket.emit(
-				'update',
-				[guild.id, { type: 'volume', value: 0 }],
-				(response: { status: string }) => {
-					if (response.status !== 'success') {
-						errorToast('Failed to mute the player.');
-						currentVolume = -1;
-						return;
-					}
-					player.volume = 0;
+			emitUpdate({ type: 'volume', value: 0 }, (response) => {
+				if (response.status !== 'success') {
+					errorToast(getUpdateErrorMessage(response.status, 'Failed to mute the player.'));
 					currentVolume = -1;
+					return;
 				}
-			);
+				player.volume = 0;
+				currentVolume = -1;
+			});
 		}
 	}
 	function bassboostToggle() {
 		if (inactive) return;
 		player.filters.bassboost = !player.filters.bassboost;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'bassboost', value: player.filters.bassboost }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					errorToast(`Failed to ${player.filters.bassboost ? 'enable' : 'disable'} Bass Boost.`);
-					player.filters.bassboost = !player.filters.bassboost; // revert the bassboost state
-					return;
-				}
-				infoToast(
-					`<div class="flex flex-col gap-1"><span>Bass Boost <strong>${player.filters.bassboost ? 'enabled' : 'disabled'}</strong>.</span><span class="text-xs">Filters may take a few seconds to apply.</span></div>`
+		emitUpdate({ type: 'bassboost', value: player.filters.bassboost }, (response) => {
+			if (response.status !== 'success') {
+				errorToast(
+					getUpdateErrorMessage(
+						response.status,
+						`Failed to ${player.filters.bassboost ? 'enable' : 'disable'} Bass Boost.`
+					)
 				);
+				player.filters.bassboost = !player.filters.bassboost; // revert the bassboost state
+				return;
 			}
-		);
+			infoToast(
+				`<div class="flex flex-col gap-1"><span>Bass Boost <strong>${player.filters.bassboost ? 'enabled' : 'disabled'}</strong>.</span><span class="text-xs">Filters may take a few seconds to apply.</span></div>`
+			);
+		});
 	}
 	function nightcoreToggle() {
 		if (inactive) return;
 		player.filters.nightcore = !player.filters.nightcore;
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'nightcore', value: player.filters.nightcore }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					errorToast(`Failed to ${player.filters.nightcore ? 'enable' : 'disable'} Nightcore.`);
-					player.filters.nightcore = !player.filters.nightcore; // revert the nightcore state
-					return;
-				}
-				infoToast(
-					`<div class="flex flex-col gap-1"><span>Nightcore <strong>${player.filters.nightcore ? 'enabled' : 'disabled'}</strong>.</span><span class="text-xs">Filters may take a few seconds to apply.</span></div>`
+		emitUpdate({ type: 'nightcore', value: player.filters.nightcore }, (response) => {
+			if (response.status !== 'success') {
+				errorToast(
+					getUpdateErrorMessage(
+						response.status,
+						`Failed to ${player.filters.nightcore ? 'enable' : 'disable'} Nightcore.`
+					)
 				);
+				player.filters.nightcore = !player.filters.nightcore; // revert the nightcore state
+				return;
 			}
-		);
+			infoToast(
+				`<div class="flex flex-col gap-1"><span>Nightcore <strong>${player.filters.nightcore ? 'enabled' : 'disabled'}</strong>.</span><span class="text-xs">Filters may take a few seconds to apply.</span></div>`
+			);
+		});
 	}
 	function settingsToggle(event: Event) {
 		if (!event.target || !(event.target instanceof HTMLInputElement)) return;
@@ -542,18 +540,19 @@
 			errorToast(`You need <strong>Quaver Premium</strong> to enable ${featureMap[id].name}.`);
 			return;
 		}
-		states.socket.emit(
-			'update',
-			[guild.id, { type: `${featureMap[id].id}Feature`, value: enabled }],
-			(response: { status: string }) => {
-				if (response.status !== 'success' && event.target instanceof HTMLInputElement) {
-					event.target.checked = settings[id].enabled;
-					errorToast(`Failed to ${enabled ? 'enable' : 'disable'} ${featureMap[id].name}.`);
-					return;
-				}
-				settings[id].enabled = enabled;
+		emitUpdate({ type: `${featureMap[id].id}Feature`, value: enabled }, (response) => {
+			if (response.status !== 'success' && event.target instanceof HTMLInputElement) {
+				event.target.checked = settings[id].enabled;
+				errorToast(
+					getUpdateErrorMessage(
+						response.status,
+						`Failed to ${enabled ? 'enable' : 'disable'} ${featureMap[id].name}.`
+					)
+				);
+				return;
 			}
-		);
+			settings[id].enabled = enabled;
+		});
 	}
 	function positionFormatter(value: number): string {
 		return msToTimeString(msToTime(value), true);
@@ -578,19 +577,16 @@
 		position.dragging = true;
 		position.current = parseInt(event.detail.value);
 		if (player.connected && !player.playing?.nothingPlaying) {
-			states.socket.emit(
-				'update',
-				[guild.id, { type: 'seek', value: parseInt(event.detail.value) }],
-				(response: { status: string }) => {
-					if (response.status !== 'success') {
-						position.current = position.lastKnown;
-						position.dragging = false;
-						return;
-					}
-					position.lastKnown = position.current;
+			emitUpdate({ type: 'seek', value: parseInt(event.detail.value) }, (response) => {
+				if (response.status !== 'success') {
+					position.current = position.lastKnown;
 					position.dragging = false;
+					errorToast(getUpdateErrorMessage(response.status, 'Failed to seek the track.'));
+					return;
 				}
-			);
+				position.lastKnown = position.current;
+				position.dragging = false;
+			});
 		}
 	}
 	function volumeFormatter(value: number): string {
@@ -604,26 +600,89 @@
 	}
 	function volumeDragStopped(event: any) {
 		currentVolume = parseInt(event.detail.value);
-		states.socket.emit(
-			'update',
-			[guild.id, { type: 'volume', value: parseInt(event.detail.value) }],
-			(response: { status: string }) => {
-				if (response.status !== 'success') {
-					player.volume = parseInt(event.detail.startValue);
-					currentVolume = -1;
-					return;
-				}
-				player.volume = parseInt(event.detail.value);
+		emitUpdate({ type: 'volume', value: parseInt(event.detail.value) }, (response) => {
+			if (response.status !== 'success') {
+				player.volume = parseInt(event.detail.startValue);
 				currentVolume = -1;
+				errorToast(getUpdateErrorMessage(response.status, 'Failed to update the volume.'));
+				return;
 			}
-		);
+			player.volume = parseInt(event.detail.value);
+			currentVolume = -1;
+		});
+	}
+
+	function resetPlayerView() {
+		clearInterval(positionUpdateInterval);
+		player = {
+			connected: false,
+			playing: {
+				nothingPlaying: true
+			},
+			paused: true,
+			loop: 0,
+			volume: 100,
+			shuffle: false
+		};
+		position = {
+			current: 0,
+			lastKnown: 0,
+			dragging: false
+		};
+		lyrics = {
+			noHits: false,
+			loading: false,
+			text: [],
+			artist: '',
+			album: '',
+			title: '',
+			duration: 0,
+			lastScrolledElementId: '',
+			color: {
+				bg: '',
+				text: ''
+			},
+			autoScrollEnabled: true
+		};
+		queueSearchValue = '';
+		queueSearchFilterIds = [];
+	}
+
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	async function applyPlayerState(playerState: any) {
+		if (playerState !== null) {
+			player = { ...playerState, connected: true };
+		}
+		if (!player.playing?.nothingPlaying) {
+			position.current = getPosition(player.playing);
+			position.lastKnown = position.current;
+			if (!player.paused) {
+				clearInterval(positionUpdateInterval);
+				positionUpdateInterval = setInterval(positionUpdateIntervalFn, 1000);
+			}
+			await getLyrics();
+		}
+	}
+
+	async function switchInstance(targetInstanceId: string) {
+		if (!guild?.id || switchingInstance || targetInstanceId === selectedInstanceId) return;
+		switchingInstance = true;
+		instanceDropdownOpen = false;
+		try {
+			resetPlayerView();
+			const joinRes = await join(states.socket, guild.id, targetInstanceId);
+			selectedInstanceId = joinRes.instanceId ?? targetInstanceId;
+			const p = await request(states.socket, guild.id, 'player', selectedInstanceId);
+			await applyPlayerState(p.response);
+		} catch {
+			errorToast('Failed to switch Quaver instance.');
+		} finally {
+			switchingInstance = false;
+		}
 	}
 
 	async function loadData() {
 		loading = true;
-
-		// Clear previous server's state
-		clearInterval(positionUpdateInterval);
 
 		// Remove old socket listeners to prevent duplicates
 		states.socket.off('intervalTrackUpdate');
@@ -642,46 +701,14 @@
 		states.socket.off('autoLyricsFeatureUpdate');
 		states.socket.off('autoPlayFeatureUpdate');
 		states.socket.off('smartQueueFeatureUpdate');
+		states.socket.off('instancesUpdate');
 
-		// Reset player state
-		player = {
-			connected: false,
-			playing: {
-				nothingPlaying: true
-			},
-			paused: true,
-			loop: 0,
-			volume: 100,
-			shuffle: false
-		};
-
-		// Reset position state
-		position = {
-			current: 0,
-			lastKnown: 0,
-			dragging: false
-		};
-
-		// Reset lyrics state
-		lyrics = {
-			noHits: false,
-			loading: false,
-			text: [],
-			artist: '',
-			album: '',
-			title: '',
-			duration: 0,
-			lastScrolledElementId: '',
-			color: {
-				bg: '',
-				text: ''
-			},
-			autoScrollEnabled: true
-		};
-
-		// Reset search filters
-		queueSearchValue = '';
-		queueSearchFilterIds = [];
+		const previousGuildId = guild?.id;
+		resetPlayerView();
+		if (previousGuildId !== data.guildId) {
+			instances = [];
+			selectedInstanceId = undefined;
+		}
 
 		try {
 			({ user } = await fetchUser(states.socket, data.token as string));
@@ -699,9 +726,30 @@
 				}
 				return goto('/dashboard');
 			}
-			await join(states.socket, data.guildId);
-			const p = await request(states.socket, guild.id, 'player');
-			if (p.response !== null) player = p.response;
+			try {
+				const instRes = await request(states.socket, guild.id, 'instances');
+				if (instRes.response?.instances?.length) {
+					instances = instRes.response.instances as WebGuildInstance[];
+					const keepCurrent =
+						selectedInstanceId &&
+						instances.some((inst) => inst.instanceId === selectedInstanceId);
+					selectedInstanceId = keepCurrent
+						? selectedInstanceId
+						: (instRes.response.recommendedInstanceId ?? instances[0].instanceId);
+				} else {
+					instances = [];
+					selectedInstanceId = undefined;
+				}
+			} catch {
+				instances = [];
+				selectedInstanceId = undefined;
+			}
+			const joinRes = await join(states.socket, data.guildId, selectedInstanceId);
+			if (joinRes.instanceId && instances.length > 0) {
+				selectedInstanceId = joinRes.instanceId;
+			}
+			const p = await request(states.socket, guild.id, 'player', selectedInstanceId);
+			if (p.response !== null) player = { ...p.response, connected: true };
 			const s = await request(states.socket, guild.id, 'settings');
 			if (s.response) settings = s.response;
 			loading = false;
@@ -803,6 +851,21 @@
 			});
 			states.socket.on('smartQueueFeatureUpdate', (state) => {
 				settings.smartqueue.enabled = state.enabled;
+			});
+			states.socket.on('instancesUpdate', (updated: WebGuildInstance[]) => {
+				if (!Array.isArray(updated)) return;
+				instances = updated;
+				if (
+					selectedInstanceId &&
+					updated.length > 0 &&
+					!updated.some((inst) => inst.instanceId === selectedInstanceId)
+				) {
+					const fallback = updated.find((inst) => !inst.idle) ?? updated[0];
+					infoToast(
+						'Switched to another Quaver instance because the previous one disconnected.'
+					);
+					void switchInstance(fallback.instanceId);
+				}
 			});
 		}
 	}
@@ -1016,7 +1079,32 @@
 		class="background-200 rounded-xl col-span-1 shadow-lg overflow-y-hidden max-md:aspect-square"
 	>
 		<div class="flex flex-col gap-4 p-8 pb-4">
-			<span class="text-900 font-semibold text-4xl"> Queue </span>
+			<div class="flex flex-row items-center justify-between gap-2">
+				<span class="text-900 font-semibold text-4xl"> Queue </span>
+				{#if hasMultipleInstances && selectedInstance}
+					<button
+						id="instance-switcher"
+						type="button"
+						disabled={switchingInstance}
+						class="flex flex-row items-center gap-2 px-3 py-1.5 rounded-full background-300 hover:background-400 text-900 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 max-w-[14rem] shrink-0"
+					>
+						<span
+							class="w-2 h-2 rounded-full shrink-0 {!selectedInstance.idle
+								? 'bg-green-500 dark:bg-green-400'
+								: selectedInstance.channelName
+									? 'bg-amber-400'
+									: 'bg-text-400 dark:bg-text-dark-400'}"
+						></span>
+						<span class="truncate">
+							{getInstanceLabel(selectedInstance)}
+							{#if selectedInstance.channelName}
+								<span class="opacity-70 font-normal"> · #{selectedInstance.channelName}</span>
+							{/if}
+						</span>
+						<ChevronDownOutline class="w-3.5 h-3.5 shrink-0 text-700" />
+					</button>
+				{/if}
+			</div>
 			<div class="relative group">
 				<div class="absolute inset-y-0 start-0 flex items-center ps-3 pointer-events-none">
 					<SearchOutline class="text-500 w-4.5 h-4.5" />
@@ -1057,6 +1145,8 @@
 					guildId={guild.id}
 					userId={user.id}
 					{hasManageServerPermissions}
+					instanceId={selectedInstanceId}
+					botUserIds={instanceBotIds}
 				/>
 				<div class="h-[1px] background-400 mx-auto my-4"></div>
 				{#each queue as track, i}
@@ -1066,6 +1156,8 @@
 						guildId={guild.id}
 						userId={user.id}
 						{hasManageServerPermissions}
+						instanceId={selectedInstanceId}
+						botUserIds={instanceBotIds}
 					/>
 				{/each}
 			{/if}
@@ -1413,6 +1505,59 @@
 	</div>
 </div>
 
+{#if hasMultipleInstances}
+	<Dropdown
+		bind:isOpen={instanceDropdownOpen}
+		simple
+		offset={10}
+		triggeredBy="#instance-switcher"
+		class="!dropdown-override min-w-60 max-w-80"
+	>
+		<DropdownHeader class="py-2">Instances ({instances.length})</DropdownHeader>
+		<DropdownGroup class="!dropdown-group-override">
+			{#each instances as inst (inst.instanceId)}
+				<DropdownItem
+					onclick={() => switchInstance(inst.instanceId)}
+					class="!dropdown-item-override !cursor-pointer flex flex-row items-center gap-2.5 py-2"
+				>
+					<span
+						class="w-2.5 h-2.5 rounded-full shrink-0 {!inst.idle
+							? 'bg-green-500 dark:bg-green-400'
+							: inst.channelName
+								? 'bg-amber-400'
+								: 'bg-text-400 dark:bg-text-dark-400'}"
+					></span>
+					<div class="flex flex-col min-w-0 flex-1 text-start">
+						<div class="flex flex-row items-center gap-1.5">
+							<span class="font-semibold text-sm truncate text-900">
+								{getInstanceLabel(inst)}
+							</span>
+							{#if inst.role === 'main'}
+								<span
+									class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full background-300 text-700 shrink-0"
+								>
+									Main
+								</span>
+							{/if}
+						</div>
+						<span class="text-xs text-700 truncate">
+							{#if !inst.idle && inst.track}
+								{inst.channelName ? `#${inst.channelName} · ` : ''}{inst.track}
+							{:else if inst.channelName}
+								#{inst.channelName} · Idle
+							{:else}
+								Idle
+							{/if}
+						</span>
+					</div>
+					{#if inst.instanceId === selectedInstanceId}
+						<CheckOutline class="w-4 h-4 shrink-0 text-accent-600 dark:text-accent-dark-600" />
+					{/if}
+				</DropdownItem>
+			{/each}
+		</DropdownGroup>
+	</Dropdown>
+{/if}
 <Dropdown simple offset={10} triggeredBy="#filter" class="!dropdown-override">
 	<DropdownHeader class="py-2">Filter by requester</DropdownHeader>
 	<DropdownGroup class="!dropdown-group-override">
@@ -1475,7 +1620,8 @@
 					spanClass="!toggle-span-override"
 					class="!toggle-override"
 					onchange={settingsToggle}
-					disabled={(['autolyrics', 'smartqueue'].includes(key) && !hasManageServerPermissions) ||
+					disabled={(['autolyrics', 'autoplay', 'smartqueue'].includes(key) &&
+						!hasManageServerPermissions) ||
 						(key === 'stay' && inactive)}>{featureMap[key].name}</Toggle
 				>
 			</DropdownItem>

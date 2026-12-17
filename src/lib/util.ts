@@ -3,13 +3,60 @@ import type { Socket } from 'socket.io-client';
 import type { TimeObject } from '@zptxdev/zptx-lib';
 import { toast } from '@zerodevx/svelte-toast';
 
+export type WebGuildInstance = {
+	instanceId: string;
+	botUserId: Snowflake | null;
+	botTag: string;
+	role: 'main' | 'secondary';
+	idle: boolean;
+	track: string;
+	channelId: Snowflake | null;
+	channelName: string | null;
+};
+export type WebInstancesResponse = {
+	instances: WebGuildInstance[];
+	recommendedInstanceId: string;
+};
 export type WebGuild = APIGuild & {
 	botInGuild?: boolean;
 	idle?: boolean;
 	track?: string;
 	premium?: boolean;
+	instances?: WebGuildInstance[];
 };
 export type WebUser = APIUser & { manager?: boolean };
+
+export const getInstanceLabel = (instance: WebGuildInstance): string =>
+	instance.botTag.replace(/#0$/, '');
+
+export const getUpdateErrorMessage = (status: string, fallback: string): string => {
+	switch (status) {
+		case 'error-channel-mismatch':
+			return 'You must be in the same voice channel as this instance.';
+		case 'error-user-not-in-channel':
+			return 'You need to join a voice channel first.';
+		case 'error-no-free-instance':
+			return 'All Quaver instances are currently busy or lack permissions to join your voice channel.';
+		case 'error-bot-permission':
+			return 'Quaver does not have permission to join or speak in your voice channel.';
+		case 'error-bot-timed-out':
+			return 'Quaver is currently timed out in this server.';
+		case 'error-inactive-session':
+			return 'There is no active session for this instance.';
+		case 'error-no-results':
+			return 'No results found for the provided query.';
+		case 'error-ad-playing':
+			return 'This action is unavailable while an ad is playing.';
+		case 'error-no-previous-tracks':
+			return 'No previous tracks in history.';
+		case 'error-not-ready':
+			return 'Quaver is not ready to play music right now.';
+		case 'error-auth':
+			return 'You do not have permission to perform this action.';
+		default:
+			return fallback;
+	}
+};
 
 export const hasManageServerPermissions = (permissions?: string): boolean => (Number(permissions) & 0x20) !== 0;
 export const friendlyTimeString = (time: TimeObject): string => {
@@ -56,19 +103,26 @@ export const fetchGuilds = async (socket: Socket, token: string) => {
 		);
 	});
 };
-export const join = async (socket: Socket, guildId: Snowflake) => {
-	return new Promise<{ status: string }>((resolve, reject) => {
-		socket.emit('join', [guildId], (response: { status: string }) => {
+export const join = async (socket: Socket, guildId: Snowflake, instanceId?: string) => {
+	const args: unknown[] = instanceId ? [guildId, instanceId] : [guildId];
+	return new Promise<{ status: string; instanceId?: string }>((resolve, reject) => {
+		socket.emit('join', args, (response: { status: string; instanceId?: string }) => {
 			if (response.status !== 'success') reject();
 			else resolve(response);
 		});
 	});
 };
-export const request = async (socket: Socket, guildId: Snowflake, type: string) => {
+export const request = async (
+	socket: Socket,
+	guildId: Snowflake,
+	type: string,
+	instanceId?: string
+) => {
+	const args: unknown[] = instanceId ? [guildId, type, instanceId] : [guildId, type];
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	return new Promise<{ status: string; response?: any }>((resolve, reject) => {
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		socket.emit('request', [guildId, type], (response: { status: string; response?: any }) => {
+		socket.emit('request', args, (response: { status: string; response?: any }) => {
 			if (response.status !== 'success') reject();
 			else resolve(response);
 		});

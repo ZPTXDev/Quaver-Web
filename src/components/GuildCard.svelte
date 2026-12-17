@@ -6,8 +6,11 @@ import { ImageSolid, MusicAltSolid } from 'flowbite-svelte-icons';
 const DISCORD_BASE_URL = `https://discord.com/api/oauth2/authorize?client_id=${env.PUBLIC_DISCORD_CLIENT_ID}&redirect_uri=${location.origin}&response_type=code&scope=applications.commands%20bot&permissions=3459072`;
 const LOADING_WIDTHS = ['w-3/4', 'w-1/2', 'w-1/3', 'w-2/3'];
 
-let { guild, loading }: { guild?: WebGuild, loading?: boolean } = $props();
+let { guild, loading }: { guild?: WebGuild; loading?: boolean } = $props();
 let imgsLoaded = $state(0);
+let activeInstanceCount = $derived(
+	guild?.instances?.filter((instance) => !instance.idle).length ?? 0
+);
 
 function getGuildURL(guild?: WebGuild): string {
 	if (!guild) return DISCORD_BASE_URL;
@@ -67,9 +70,14 @@ function lazy(image: HTMLImageElement, src: string) {
 		</div>
 		<span class="truncate">{guild?.name ?? "Add a server"}</span>
 		{#if guild?.track}
-			<span class="flex flex-row gap-0.5 items-center text-xs -mt-1">
-				<MusicAltSolid class="w-4 h-4 text-green-500 dark:text-green-400"></MusicAltSolid>
+			<span class="flex flex-row gap-1 items-center text-xs -mt-1">
+				<MusicAltSolid class="w-4 h-4 shrink-0 text-green-500 dark:text-green-400"></MusicAltSolid>
 				<span class="truncate">{guild.track}</span>
+				{#if activeInstanceCount > 1}
+					<span class="shrink-0 ms-auto px-1.5 py-0.5 rounded-full text-[10px] font-semibold background-300 text-800">
+						{activeInstanceCount} active
+					</span>
+				{/if}
 			</span>
 		{/if}
 	</a>
