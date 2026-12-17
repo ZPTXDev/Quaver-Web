@@ -41,7 +41,7 @@
     }
 </style>
 
-<svg class="stroke-black dark:stroke-white" viewBox="0 0 246.89 242.69">
+<svg class="stroke-brand" viewBox="0 0 246.89 242.69">
 	<defs>
 		<mask id="logo-mask">
 			<rect width="100%" height="100%" fill="black"/>
