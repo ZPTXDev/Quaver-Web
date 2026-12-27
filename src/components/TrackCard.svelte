@@ -13,7 +13,8 @@
 		userId,
 		hasManageServerPermissions,
 		instanceId = undefined,
-		botUserIds = []
+		botUserIds = [],
+		onArtworkLoad = undefined
 	}: {
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		track: any;
@@ -23,6 +24,7 @@
 		hasManageServerPermissions: boolean;
 		instanceId?: string;
 		botUserIds?: string[];
+		onArtworkLoad?: (event: Event) => void;
 	} = $props();
 	let isOpen = $state(false);
 	let isAutoplay = $derived(
@@ -82,7 +84,7 @@
 		<span class="text-sm min-w-6 text-400 text-end">{position}</span>
 	{/if}
 	{#key track.info.artworkUrl}
-		<img crossorigin="anonymous" src="" use:lazy={track.info.artworkUrl} alt="Album Artwork" class="opacity-0 transition-opacity w-16 h-16 rounded-lg object-cover shrink-0" />
+		<img crossorigin="anonymous" src="" use:lazy={track.info.artworkUrl} alt="Album Artwork" class="opacity-0 transition-opacity w-16 h-16 rounded-lg object-cover shrink-0" onload={onArtworkLoad} />
 	{/key}
 	<div class="flex flex-col justify-center truncate">
 		<span class="text-900 font-semibold text-lg truncate">{track.info.title}</span>
