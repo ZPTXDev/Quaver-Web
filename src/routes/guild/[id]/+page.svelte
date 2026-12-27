@@ -1147,6 +1147,7 @@
 					{hasManageServerPermissions}
 					instanceId={selectedInstanceId}
 					botUserIds={instanceBotIds}
+					onArtworkLoad={artworkImgLoaded}
 				/>
 				<div class="h-[1px] background-400 mx-auto my-4"></div>
 				{#each queue as track, i}
