@@ -53,5 +53,8 @@
 		"vite": "^6.3.5",
 		"vitest": "^3.2.4"
 	},
-	"type": "module"
+	"type": "module",
+	"dependencies": {
+		"jiggicons": "^0.1.3"
+	}
 }
